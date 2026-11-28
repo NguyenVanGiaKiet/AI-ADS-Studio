@@ -23,6 +23,10 @@ foreach ($command in @("go", "npm", "python")) {
         throw "Required build tool '$command' was not found in PATH."
     }
 }
+$pythonMinor = (& $pythonExecutable -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')").Trim()
+if ($LASTEXITCODE -ne 0 -or $pythonMinor -ne "3.13") {
+    throw "Python 3.13 is required to install packages compatible with the bundled Python $pythonRuntimeVersion runtime (found: '$pythonMinor')."
+}
 if (-not (Test-Path $innoCompiler)) {
     throw "Inno Setup compiler was not found at '$innoCompiler'. Install Inno Setup 6 first."
 }
@@ -76,6 +80,13 @@ try {
     foreach ($model in $requiredModels) {
         Copy-Item (Join-Path $modelsDir $model) $stageModelsDir
     }
+    $stageScriptsDir = Join-Path $stageDir "scripts"
+    New-Item -ItemType Directory -Path $stageScriptsDir | Out-Null
+    $faceDetectorScript = Join-Path $backendDir "scripts\detect_faces.py"
+    if (-not (Test-Path $faceDetectorScript)) {
+        throw "Required face detection script is missing: $faceDetectorScript"
+    }
+    Copy-Item $faceDetectorScript $stageScriptsDir -Force
     Copy-Item (Join-Path $frontendDir "public\ai-ads-studio.ico") $stageDir
 
     $pythonArchivePath = Join-Path $stageDir $pythonRuntimeArchive
@@ -101,15 +112,58 @@ import site
         throw "Installing the bundled Python runtime dependencies failed."
     }
 
+    # Bundle VC++ C++ standard library DLLs required by onnxruntime (piper-tts) on clean Windows installs.
+    $system32Dir = Join-Path $env:SystemRoot "System32"
+    foreach ($vcDll in @("msvcp140.dll", "msvcp140_1.dll")) {
+        $targetDll = Join-Path $runtimeDir $vcDll
+        if (-not (Test-Path $targetDll)) {
+            $sourceDll = Join-Path $system32Dir $vcDll
+            if (-not (Test-Path $sourceDll)) {
+                throw "Required Visual C++ runtime DLL '$vcDll' was not found in '$system32Dir'."
+            }
+            Copy-Item $sourceDll $targetDll -Force
+        }
+    }
+
     New-Item -ItemType Directory -Path $ffmpegDir | Out-Null
     Copy-Item $ffmpegExecutable $ffmpegDir -Force
     Copy-Item $ffprobeExecutable $ffmpegDir -Force
+    $ffmpegBinDirs = @(
+        (Split-Path $ffmpegExecutable -Parent),
+        (Split-Path $ffprobeExecutable -Parent)
+    ) | Select-Object -Unique
+    foreach ($binDir in $ffmpegBinDirs) {
+        Get-ChildItem -Path $binDir -Filter "*.dll" -File | ForEach-Object {
+            Copy-Item $_.FullName $ffmpegDir -Force
+        }
+    }
     $ffmpegRoot = Split-Path (Split-Path $ffmpegExecutable -Parent) -Parent
     foreach ($licenseFile in @("LICENSE", "README.txt")) {
         $licensePath = Join-Path $ffmpegRoot $licenseFile
         if (Test-Path $licensePath) {
             Copy-Item $licensePath (Join-Path $ffmpegDir ("FFmpeg-" + $licenseFile)) -Force
         }
+    }
+
+    # Verify bundled executables and Python modules work in an isolated PATH before creating the installer.
+    $previousPath = $env:PATH
+    $env:PATH = "$ffmpegDir;$runtimeDir;$system32Dir;$env:SystemRoot"
+    try {
+        & (Join-Path $ffmpegDir "ffmpeg.exe") -version | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Bundled ffmpeg.exe failed standalone verification (exit code $LASTEXITCODE)."
+        }
+        & (Join-Path $ffmpegDir "ffprobe.exe") -version | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Bundled ffprobe.exe failed standalone verification (exit code $LASTEXITCODE)."
+        }
+        & (Join-Path $runtimeDir "python.exe") -c "import piper, cv2, onnxruntime"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Bundled Python runtime failed standalone import verification."
+        }
+    }
+    finally {
+        $env:PATH = $previousPath
     }
 
     $backendEnv = Join-Path $backendDir ".env"

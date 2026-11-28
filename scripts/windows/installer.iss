@@ -38,6 +38,7 @@ Source: "{#StageDir}\ai-ads-studio.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\groq-key.txt"; Flags: dontcopy
 Source: "{#StageDir}\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\models\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageDir}\scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\ffmpeg\*"; DestDir: "{app}\ffmpeg"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -52,10 +53,13 @@ Filename: "{app}\Start.cmd"; WorkingDir: "{app}"; Description: "Start AI ADS Stu
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\web"
 Type: filesandordirs; Name: "{app}\models"
+Type: filesandordirs; Name: "{app}\scripts"
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\ffmpeg"
 Type: filesandordirs; Name: "{app}\licenses"
 Type: files; Name: "{app}\.env"
+Type: files; Name: "{app}\storage\server-url.txt"
+Type: files; Name: "{app}\storage\server.log"
 Type: files; Name: "{app}\AI-ADS-Studio.exe"
 Type: files; Name: "{app}\Start.cmd"
 Type: files; Name: "{app}\README.txt"

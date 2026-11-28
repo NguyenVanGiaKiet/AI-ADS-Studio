@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -580,13 +579,7 @@ func (f *FFmpegService) getFaceFreeSegments(videoPath string) ([]videoSegment, e
 	if err != nil {
 		return nil, err
 	}
-	python := strings.TrimSpace(os.Getenv("OPENCV_PYTHON"))
-	if python == "" {
-		python = strings.TrimSpace(os.Getenv("PIPER_PYTHON"))
-	}
-	if python == "" {
-		python = "python"
-	}
+	python := resolvePythonExecutable("OPENCV_PYTHON", "PIPER_PYTHON")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, python, scriptPath, videoPath)
@@ -620,20 +613,8 @@ func (f *FFmpegService) getFaceFreeSegments(videoPath string) ([]videoSegment, e
 }
 
 func findFaceDetectorScript() (string, error) {
-	candidates := []string{
-		filepath.Join("scripts", "detect_faces.py"),
-		filepath.Join("backend", "scripts", "detect_faces.py"),
-	}
-	if _, sourcePath, _, ok := runtime.Caller(0); ok {
-		candidates = append(candidates, filepath.Join(filepath.Dir(sourcePath), "..", "..", "scripts", "detect_faces.py"))
-	}
-	for _, candidate := range candidates {
-		if _, err := os.Stat(candidate); err == nil {
-			if absolutePath, err := filepath.Abs(candidate); err == nil {
-				return absolutePath, nil
-			}
-			return candidate, nil
-		}
+	if resolved, ok := resolvePackagedAsset("scripts", "detect_faces.py"); ok {
+		return resolved, nil
 	}
 	return "", fmt.Errorf("không tìm thấy backend/scripts/detect_faces.py")
 }

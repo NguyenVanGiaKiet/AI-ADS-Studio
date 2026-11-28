@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -85,5 +86,46 @@ func TestCORSMiddlewareRejectsUntrustedMutatingRequests(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("trusted POST status = %d, want %d", response.Code, http.StatusOK)
+	}
+}
+
+func TestResolveOutputDirUsesExecutableDirWhenPackaged(t *testing.T) {
+	packagedRoot := t.TempDir()
+	webDir := filepath.Join(packagedRoot, "web")
+	if err := os.MkdirAll(webDir, 0755); err != nil {
+		t.Fatalf("create web directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("app"), 0600); err != nil {
+		t.Fatalf("create index.html: %v", err)
+	}
+
+	got := resolveOutputDir(filepath.Join(packagedRoot, "AI-ADS-Studio.exe"))
+	want := filepath.Join(packagedRoot, "storage", "outputs")
+	if got != want {
+		t.Fatalf("resolveOutputDir(packaged) = %q, want %q", got, want)
+	}
+
+	devGot := resolveOutputDir(filepath.Join(t.TempDir(), "backend.exe"))
+	devWant := filepath.Join("storage", "outputs")
+	if devGot != devWant {
+		t.Fatalf("resolveOutputDir(dev) = %q, want %q", devGot, devWant)
+	}
+}
+
+func TestListenWithFallbackSwitchesAwayFromBusyPort(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen occupied port: %v", err)
+	}
+	defer occupied.Close()
+
+	fallback, boundAddr, err := listenWithFallback(occupied.Addr().String(), true)
+	if err != nil {
+		t.Fatalf("listenWithFallback() error = %v", err)
+	}
+	defer fallback.Close()
+
+	if boundAddr == occupied.Addr().String() {
+		t.Fatalf("listenWithFallback() reused occupied address %q", boundAddr)
 	}
 }

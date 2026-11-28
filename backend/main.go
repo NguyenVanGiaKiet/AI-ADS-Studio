@@ -2,12 +2,15 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"ai-ads-studio/backend/internal/handler"
@@ -74,18 +77,103 @@ func resolveWebDir(configuredDir, executablePath, workingDir string) (string, er
 	return "", nil
 }
 
+func isPackagedRoot(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(dir, "web", "index.html"))
+	return err == nil && !info.IsDir()
+}
+
+func loadDotEnv(executablePath, workingDir string) error {
+	var candidates []string
+	if workingDir != "" {
+		candidates = append(candidates, filepath.Join(workingDir, ".env"))
+	}
+	if executablePath != "" {
+		candidates = append(candidates, filepath.Join(filepath.Dir(executablePath), ".env"))
+	}
+	for _, candidate := range candidates {
+		info, err := os.Stat(candidate)
+		if err == nil && !info.IsDir() {
+			return godotenv.Load(candidate)
+		}
+	}
+	return nil
+}
+
+func configurePackagedEnvironment(executablePath string) {
+	if executablePath == "" {
+		return
+	}
+	exeDir := filepath.Dir(executablePath)
+	var extraPaths []string
+	for _, subdir := range []string{"ffmpeg", "runtime"} {
+		candidate := filepath.Join(exeDir, subdir)
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			extraPaths = append(extraPaths, candidate)
+		}
+	}
+	if len(extraPaths) > 0 {
+		currentPath := os.Getenv("PATH")
+		prefix := strings.Join(extraPaths, string(os.PathListSeparator))
+		if currentPath != "" {
+			_ = os.Setenv("PATH", prefix+string(os.PathListSeparator)+currentPath)
+		} else {
+			_ = os.Setenv("PATH", prefix)
+		}
+	}
+	bundledPython := filepath.Join(exeDir, "runtime", "python.exe")
+	if info, err := os.Stat(bundledPython); err == nil && !info.IsDir() {
+		if strings.TrimSpace(os.Getenv("PIPER_PYTHON")) == "" {
+			_ = os.Setenv("PIPER_PYTHON", bundledPython)
+		}
+		if strings.TrimSpace(os.Getenv("OPENCV_PYTHON")) == "" {
+			_ = os.Setenv("OPENCV_PYTHON", bundledPython)
+		}
+	}
+}
+
+func resolveOutputDir(executablePath string) string {
+	if executablePath != "" {
+		exeDir := filepath.Dir(executablePath)
+		if isPackagedRoot(exeDir) {
+			return filepath.Join(exeDir, "storage", "outputs")
+		}
+	}
+	return filepath.Join("storage", "outputs")
+}
+
+func listenWithFallback(configuredAddr string, allowFallback bool) (net.Listener, string, error) {
+	listener, err := net.Listen("tcp", configuredAddr)
+	if err == nil || !allowFallback {
+		return listener, configuredAddr, err
+	}
+	host, portStr, splitErr := net.SplitHostPort(configuredAddr)
+	if splitErr != nil {
+		return nil, "", err
+	}
+	startPort, convErr := strconv.Atoi(portStr)
+	if convErr != nil || startPort <= 0 {
+		startPort = 8080
+	}
+	for offset := 1; offset <= 20; offset++ {
+		candidate := net.JoinHostPort(host, strconv.Itoa(startPort+offset))
+		if fallbackListener, fallbackErr := net.Listen("tcp", candidate); fallbackErr == nil {
+			log.Printf("Configured address %s unavailable (%v); bound fallback address %s", configuredAddr, err, candidate)
+			return fallbackListener, candidate, nil
+		}
+	}
+	ephemeralListener, ephemeralErr := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	if ephemeralErr != nil {
+		return nil, "", err
+	}
+	actualAddr := ephemeralListener.Addr().String()
+	log.Printf("Configured address %s unavailable (%v); bound ephemeral address %s", configuredAddr, err, actualAddr)
+	return ephemeralListener, actualAddr, nil
+}
+
 func main() {
-	if err := godotenv.Load(); err != nil && !os.IsNotExist(err) {
-		log.Printf("Could not load backend/.env: %v", err)
-	}
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-	listenAddress := os.Getenv("LISTEN_ADDR")
-	if listenAddress == "" {
-		listenAddress = "127.0.0.1:" + port
-	}
 	executablePath, executableErr := os.Executable()
 	if executableErr != nil {
 		log.Printf("Could not locate application executable: %v", executableErr)
@@ -94,11 +182,28 @@ func main() {
 	if workingDirErr != nil {
 		log.Printf("Could not locate working directory: %v", workingDirErr)
 	}
+	if executablePath != "" && isPackagedRoot(filepath.Dir(executablePath)) {
+		logDir := filepath.Join(filepath.Dir(executablePath), "storage")
+		if err := os.MkdirAll(logDir, 0755); err == nil {
+			if logFile, err := os.OpenFile(filepath.Join(logDir, "server.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
+				defer logFile.Close()
+				log.SetOutput(io.MultiWriter(os.Stderr, logFile))
+			}
+		}
+	}
+	configurePackagedEnvironment(executablePath)
+	if err := loadDotEnv(executablePath, workingDir); err != nil {
+		log.Printf("Could not load .env: %v", err)
+	}
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
 	webDir, err := resolveWebDir(os.Getenv("APP_WEB_DIR"), executablePath, workingDir)
 	if err != nil {
 		log.Fatalf("Could not locate frontend files: %v", err)
 	}
-	outputDir := filepath.Join("storage", "outputs")
+	outputDir := resolveOutputDir(executablePath)
 	temporaryDir, err := os.MkdirTemp("", "ai-ads-studio-")
 	if err != nil {
 		log.Fatalf("Could not create temporary storage: %v", err)
@@ -162,6 +267,31 @@ func main() {
 		log.Printf("Frontend files not found in executable web directory or frontend\\dist; serving API only")
 	}
 
+	explicitListenAddr := strings.TrimSpace(os.Getenv("LISTEN_ADDR")) != ""
+	listenAddress := strings.TrimSpace(os.Getenv("LISTEN_ADDR"))
+	if listenAddress == "" {
+		listenAddress = "127.0.0.1:" + port
+	}
+	packagedMode := executablePath != "" && isPackagedRoot(filepath.Dir(executablePath))
+	listener, boundAddress, listenErr := listenWithFallback(listenAddress, packagedMode || !explicitListenAddr)
+	if listenErr != nil {
+		log.Fatalf("Could not bind server address %s: %v", listenAddress, listenErr)
+	}
+	defer listener.Close()
+
+	actualPort := port
+	if tcpAddr, ok := listener.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
+		actualPort = strconv.Itoa(tcpAddr.Port)
+	}
+	serverURL := "http://127.0.0.1:" + actualPort
+	if packagedMode {
+		urlFile := filepath.Join(filepath.Dir(executablePath), "storage", "server-url.txt")
+		if err := os.MkdirAll(filepath.Dir(urlFile), 0755); err == nil {
+			_ = os.WriteFile(urlFile, []byte(serverURL), 0644)
+			defer os.Remove(urlFile)
+		}
+	}
+
 	allowedOrigins := make(map[string]bool)
 	for _, origin := range strings.Split(os.Getenv("FRONTEND_ORIGINS"), ",") {
 		if origin = strings.TrimSpace(origin); origin != "" {
@@ -169,14 +299,14 @@ func main() {
 		}
 	}
 	if len(allowedOrigins) == 0 {
-		allowedOrigins["http://localhost:"+port] = true
-		allowedOrigins["http://127.0.0.1:"+port] = true
+		allowedOrigins["http://localhost:"+actualPort] = true
+		allowedOrigins["http://127.0.0.1:"+actualPort] = true
 		allowedOrigins["http://localhost:5173"] = true
 	}
 	handlerWithCORS := corsMiddleware(mux, allowedOrigins)
 
-	log.Printf("🚀 AI ADS Studio server listening on %s\n", listenAddress)
-	if err := http.ListenAndServe(listenAddress, handlerWithCORS); err != nil {
+	log.Printf("🚀 AI ADS Studio server listening on %s (%s)\n", boundAddress, serverURL)
+	if err := http.Serve(listener, handlerWithCORS); err != nil {
 		log.Printf("Server stopped with error: %v", err)
 	}
 }

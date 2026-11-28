@@ -48,10 +48,7 @@ func NewTTSService(audioDir string) *TTSService {
 	if groqModel == "" {
 		groqModel = "qwen/qwen3.8-27b"
 	}
-	piperPython := strings.TrimSpace(os.Getenv("PIPER_PYTHON"))
-	if piperPython == "" {
-		piperPython = "python"
-	}
+	piperPython := resolvePythonExecutable("PIPER_PYTHON")
 	voiceModelPath := strings.TrimSpace(os.Getenv("PIPER_MODEL_PATH"))
 	if voiceModelPath == "" {
 		voiceModelPath = findBundledVoiceModel()
@@ -65,23 +62,45 @@ func NewTTSService(audioDir string) *TTSService {
 	}
 }
 
-func findBundledVoiceModel() string {
+func resolvePackagedAsset(parts ...string) (string, bool) {
 	candidates := []string{
-		filepath.Join("models", vietnameseVoiceModel),
-		filepath.Join("backend", "models", vietnameseVoiceModel),
+		filepath.Join(parts...),
+		filepath.Join(append([]string{"backend"}, parts...)...),
+	}
+	if executablePath, err := os.Executable(); err == nil && executablePath != "" {
+		candidates = append(candidates, filepath.Join(append([]string{filepath.Dir(executablePath)}, parts...)...))
 	}
 	if _, sourcePath, _, ok := runtime.Caller(0); ok {
-		candidates = append(candidates, filepath.Join(filepath.Dir(sourcePath), "..", "..", "models", vietnameseVoiceModel))
+		candidates = append(candidates, filepath.Join(append([]string{filepath.Dir(sourcePath), "..", ".."}, parts...)...))
 	}
 	for _, candidate := range candidates {
-		if _, err := os.Stat(candidate); err == nil {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			if absolutePath, err := filepath.Abs(candidate); err == nil {
-				return absolutePath
+				return absolutePath, true
 			}
-			return candidate
+			return candidate, true
 		}
 	}
-	return candidates[0]
+	return "", false
+}
+
+func resolvePythonExecutable(envKeys ...string) string {
+	for _, key := range envKeys {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			return value
+		}
+	}
+	if bundledPython, ok := resolvePackagedAsset("runtime", "python.exe"); ok {
+		return bundledPython
+	}
+	return "python"
+}
+
+func findBundledVoiceModel() string {
+	if resolved, ok := resolvePackagedAsset("models", vietnameseVoiceModel); ok {
+		return resolved
+	}
+	return filepath.Join("models", vietnameseVoiceModel)
 }
 
 func freeVietnameseVoice(modelPath string) model.VoiceOption {
