@@ -28,6 +28,7 @@ type RemixRequest struct {
 	ScriptStyle        string   `json:"scriptStyle"`
 	Voice              string   `json:"voice"`
 	SpeechRate         float64  `json:"speechRate"`
+	BackgroundMusicID  string   `json:"backgroundMusicId,omitempty"`
 }
 
 // OutputVideo represents a remixed video produced by a remix job.

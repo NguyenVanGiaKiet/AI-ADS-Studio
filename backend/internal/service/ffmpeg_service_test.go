@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/binary"
 	"math"
 	"os"
 	"os/exec"
@@ -38,6 +39,7 @@ func TestGenerateRemixVideoConcatenatesAllInputs(t *testing.T) {
 		remixModeStandard,
 		SubtitleSettings{},
 		0,
+		"",
 	)
 	if err != nil {
 		t.Fatalf("GenerateRemixVideo() error = %v", err)
@@ -82,6 +84,7 @@ func TestGenerateRemixVideoConcatenatesAllInputs(t *testing.T) {
 		remixModeStandard,
 		SubtitleSettings{},
 		0,
+		"",
 	)
 	if err != nil {
 		t.Fatalf("GenerateRemixVideo() with shorter limit error = %v", err)
@@ -111,6 +114,7 @@ func TestGenerateRemixVideoConcatenatesAllInputs(t *testing.T) {
 		remixModeProductZoom,
 		SubtitleSettings{},
 		0,
+		"",
 	)
 	if err != nil {
 		t.Fatalf("GenerateRemixVideo() in product zoom mode error = %v", err)
@@ -130,6 +134,7 @@ func TestGenerateRemixVideoConcatenatesAllInputs(t *testing.T) {
 		remixModeStandard,
 		SubtitleSettings{},
 		1,
+		"",
 	)
 	if err != nil {
 		t.Fatalf("GenerateRemixVideo() with a varied candidate error = %v", err)
@@ -149,6 +154,7 @@ func TestGenerateRemixVideoConcatenatesAllInputs(t *testing.T) {
 		remixModeExcludeFaces,
 		SubtitleSettings{},
 		0,
+		"",
 	)
 	if err != nil {
 		t.Fatalf("GenerateRemixVideo() in face exclusion mode error = %v", err)
@@ -172,12 +178,71 @@ func TestGenerateRemixVideoConcatenatesAllInputs(t *testing.T) {
 			Style:    "white_yellow",
 		},
 		0,
+		"",
 	)
 	if err != nil {
 		t.Fatalf("GenerateRemixVideo() with karaoke subtitles error = %v", err)
 	}
 	if _, err := os.Stat(subtitleOutputPath); err != nil {
 		t.Fatalf("subtitle output video was not created: %v", err)
+	}
+}
+
+func TestGenerateRemixVideoAddsBackgroundMusic(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+	ffprobe, err := exec.LookPath("ffprobe")
+	if err != nil {
+		t.Skip("ffprobe is not installed")
+	}
+
+	workDir := t.TempDir()
+	videoPath := filepath.Join(workDir, "video.mp4")
+	createColorClip(t, ffmpeg, videoPath, "red")
+	musicPath := filepath.Join(workDir, "music.wav")
+	if output, err := exec.Command(ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", musicPath).CombinedOutput(); err != nil {
+		t.Fatalf("create background music: %v: %s", err, output)
+	}
+	service := NewFFmpegService(filepath.Join(workDir, "outputs"))
+	_, musicOutputPath, _, err := service.GenerateRemixVideo(
+		0,
+		"musicmix01234567",
+		[]string{videoPath},
+		2,
+		"square",
+		"off",
+		"",
+		remixModeStandard,
+		SubtitleSettings{},
+		0,
+		musicPath,
+	)
+	if err != nil {
+		t.Fatalf("GenerateRemixVideo() with background music error = %v", err)
+	}
+	audioStreams, err := exec.Command(ffprobe, "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0", musicOutputPath).Output()
+	if err != nil || strings.TrimSpace(string(audioStreams)) != "audio" {
+		t.Fatalf("background music output audio streams = %q, err = %v; want an audio stream", strings.TrimSpace(string(audioStreams)), err)
+	}
+	audioPCM, err := exec.Command(ffmpeg, "-v", "error", "-i", musicOutputPath, "-map", "0:a:0", "-f", "s16le", "-ac", "1", "-ar", "8000", "-").Output()
+	if err != nil {
+		t.Fatalf("decode background music output: %v", err)
+	}
+	peakAmplitude := 0
+	for offset := 0; offset+1 < len(audioPCM); offset += 2 {
+		sample := int16(binary.LittleEndian.Uint16(audioPCM[offset : offset+2]))
+		amplitude := int(sample)
+		if amplitude < 0 {
+			amplitude = -amplitude
+		}
+		if amplitude > peakAmplitude {
+			peakAmplitude = amplitude
+		}
+	}
+	if peakAmplitude < 100 {
+		t.Fatalf("background music output peak amplitude = %d, want audible audio", peakAmplitude)
 	}
 }
 

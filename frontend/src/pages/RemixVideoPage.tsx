@@ -6,6 +6,7 @@ type DeduplicationLevel = 'off' | 'light' | 'medium' | 'strong';
 const ACTIVE_REMIX_TASK_KEY = 'ai-ads-studio:active-remix-task';
 const VOICE_PREVIEW_TEXT = 'AI ADS Studio là nền tảng AI giúp tự động hóa quy trình tạo video quảng cáo chuyên nghiệp từ hình ảnh và thông tin sản phẩm, nhanh chóng, dễ dàng và tiết kiệm chi phí.';
 const ACCEPTED_VIDEO_TYPES = ['mp4', 'mov', 'avi', 'mkv', 'webm'];
+const ACCEPTED_AUDIO_TYPES = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'];
 
 interface OutputVideo {
   id: string;
@@ -191,7 +192,9 @@ const panelClassNames = [
 
 export default function RemixVideoPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const backgroundMusicInputRef = useRef<HTMLInputElement>(null);
   const [videos, setVideos] = useState<File[]>([]);
+  const [backgroundMusic, setBackgroundMusic] = useState<File | null>(null);
   const [videoDurations, setVideoDurations] = useState<Record<string, number>>({});
   const [isDragging, setIsDragging] = useState(false);
   const [outputCount, setOutputCount] = useState(5);
@@ -352,6 +355,24 @@ export default function RemixVideoPage() {
     event.currentTarget.value = '';
   }
 
+  function handleBackgroundMusicSelection(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    if (!extension || !ACCEPTED_AUDIO_TYPES.includes(extension)) {
+      setNotice('Định dạng nhạc nền không được hỗ trợ. Hãy chọn MP3, WAV, M4A, AAC, OGG hoặc FLAC.');
+      return;
+    }
+    if (file.size > 100 * 1024 * 1024) {
+      setNotice('Tệp nhạc nền vượt quá giới hạn 100 MB.');
+      return;
+    }
+    setBackgroundMusic(file);
+    setNotice('');
+  }
+
   function handleDrop(event: React.DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setIsDragging(false);
@@ -458,6 +479,23 @@ export default function RemixVideoPage() {
         uploadedVideoIds = uploadData.data ? uploadData.data.map((v: { id: string }) => v.id) : [];
       }
 
+      let backgroundMusicId = '';
+      if (backgroundMusic) {
+        setNotice('Đang tải tệp nhạc nền...');
+        const musicFormData = new FormData();
+        musicFormData.append('file', backgroundMusic);
+        const musicUploadRes = await apiFetch('/api/upload/background-music', {
+          method: 'POST',
+          body: musicFormData,
+        });
+        if (!musicUploadRes.ok) {
+          throw new Error((await musicUploadRes.text()) || `Không thể tải nhạc nền (HTTP ${musicUploadRes.status})`);
+        }
+        const musicUploadData = await musicUploadRes.json();
+        backgroundMusicId = musicUploadData.data?.id ?? '';
+        if (!backgroundMusicId) throw new Error('Backend không trả về mã tệp nhạc nền.');
+      }
+
       // Step 2: Create Remix Task
       const taskRes = await apiFetch('/api/remix/tasks', {
         method: 'POST',
@@ -477,6 +515,7 @@ export default function RemixVideoPage() {
           scriptStyle,
           voice,
           speechRate,
+          backgroundMusicId,
         }),
       });
 
@@ -680,8 +719,48 @@ export default function RemixVideoPage() {
         </div>
       </section>
 
+      <section className={panelClassNames[1]}>
+        <StepTitle number={4}>Nhạc nền</StepTitle>
+        <p className="mb-4 text-xs leading-relaxed text-white/60">
+          Thêm nhạc nền tùy chọn. Nhạc sẽ tự lặp theo thời lượng video và được trộn nhỏ cùng giọng đọc hoặc âm thanh gốc.
+        </p>
+        <input
+          ref={backgroundMusicInputRef}
+          type="file"
+          accept={ACCEPTED_AUDIO_TYPES.map(type => `.${type}`).join(',')}
+          onChange={handleBackgroundMusicSelection}
+          className="hidden"
+        />
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={isProcessing}
+            onClick={() => backgroundMusicInputRef.current?.click()}
+            className="rounded-full border-2 border-[#00F5D4] bg-[#0D0D1A]/70 px-5 py-2.5 text-xs font-black uppercase tracking-wide text-[#00F5D4] transition hover:bg-[#00F5D4] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {backgroundMusic ? 'Chọn tệp nhạc khác' : '＋ Thêm tệp nhạc'}
+          </button>
+          {backgroundMusic && (
+            <div className="flex min-w-0 items-center gap-3 rounded-xl border border-white/10 bg-[#0D0D1A]/60 px-3 py-2">
+              <span className="min-w-0 truncate text-xs font-bold text-white">{backgroundMusic.name}</span>
+              <span className="shrink-0 text-[11px] text-white/40">{formatFileSize(backgroundMusic.size)}</span>
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={() => setBackgroundMusic(null)}
+                aria-label="Xóa tệp nhạc nền"
+                className="shrink-0 text-xs font-black text-[#FF6B35] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Xóa
+              </button>
+            </div>
+          )}
+        </div>
+        <p className="mt-2 text-[11px] text-white/40">Hỗ trợ MP3, WAV, M4A, AAC, OGG, FLAC — tối đa 100 MB.</p>
+      </section>
+
       <section className={panelClassNames[3]}>
-        <StepTitle number={4}>Xử lý</StepTitle>
+        <StepTitle number={5}>Xử lý</StepTitle>
         <div className="flex flex-wrap gap-2.5">
           <button type="button" disabled={videos.length < 2 || isProcessing} onClick={startRemix} className="rounded-full border-4 border-[#FFE600] bg-gradient-to-r from-[#FF3AF2] via-[#7B2FFF] to-[#00F5D4] px-6 py-3 text-xs font-black uppercase tracking-widest text-white transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-40">
             {isProcessing ? 'Đang xử lý video...' : 'Bắt đầu tạo video'}

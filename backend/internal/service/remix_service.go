@@ -31,11 +31,12 @@ type RemixService struct {
 	FFmpegService *FFmpegService
 	TTSService    *TTSService
 
-	mu        sync.RWMutex
-	noveltyMu sync.Mutex
-	uploads   map[string]model.UploadedVideo
-	tasks     map[string]*model.RemixTask
-	outputs   map[string]model.OutputVideo
+	mu              sync.RWMutex
+	noveltyMu       sync.Mutex
+	uploads         map[string]model.UploadedVideo
+	backgroundMusic map[string]string
+	tasks           map[string]*model.RemixTask
+	outputs         map[string]model.OutputVideo
 }
 
 var ErrTaskOutputsNotFound = errors.New("không tìm thấy video đầu ra cho tiến trình")
@@ -47,14 +48,15 @@ func NewRemixService(uploadDir, outputDir string, ffmpegSvc *FFmpegService, ttsS
 	os.MkdirAll(outputDir, 0755)
 
 	service := &RemixService{
-		UploadDir:     uploadDir,
-		OutputDir:     outputDir,
-		OutputsFile:   filepath.Join(outputDir, "videos.json"),
-		FFmpegService: ffmpegSvc,
-		TTSService:    ttsSvc,
-		uploads:       make(map[string]model.UploadedVideo),
-		tasks:         make(map[string]*model.RemixTask),
-		outputs:       make(map[string]model.OutputVideo),
+		UploadDir:       uploadDir,
+		OutputDir:       outputDir,
+		OutputsFile:     filepath.Join(outputDir, "videos.json"),
+		FFmpegService:   ffmpegSvc,
+		TTSService:      ttsSvc,
+		uploads:         make(map[string]model.UploadedVideo),
+		backgroundMusic: make(map[string]string),
+		tasks:           make(map[string]*model.RemixTask),
+		outputs:         make(map[string]model.OutputVideo),
 	}
 	service.loadOutputs()
 	return service
@@ -202,6 +204,46 @@ func (s *RemixService) SaveUpload(fileHeader *multipart.FileHeader) (*model.Uplo
 	return &uploaded, nil
 }
 
+func (s *RemixService) SaveBackgroundMusic(fileHeader *multipart.FileHeader) (string, error) {
+	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
+	switch ext {
+	case ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac":
+	default:
+		return "", fmt.Errorf("định dạng nhạc nền không được hỗ trợ: %q", ext)
+	}
+
+	file, err := fileHeader.Open()
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+
+	id := generateID()
+	musicDir := filepath.Join(s.UploadDir, "background-music")
+	if err := os.MkdirAll(musicDir, 0755); err != nil {
+		return "", fmt.Errorf("không thể tạo thư mục lưu nhạc nền: %w", err)
+	}
+	savedPath := filepath.Join(musicDir, id+ext)
+	out, err := os.Create(savedPath)
+	if err != nil {
+		return "", fmt.Errorf("không thể tạo tệp nhạc nền: %w", err)
+	}
+	if _, err := io.Copy(out, file); err != nil {
+		_ = out.Close()
+		_ = os.Remove(savedPath)
+		return "", fmt.Errorf("không thể lưu tệp nhạc nền: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(savedPath)
+		return "", fmt.Errorf("không thể hoàn tất tệp nhạc nền: %w", err)
+	}
+
+	s.mu.Lock()
+	s.backgroundMusic[id] = savedPath
+	s.mu.Unlock()
+	return id, nil
+}
+
 // GetUploads returns all uploaded source videos.
 func (s *RemixService) GetUploads() []model.UploadedVideo {
 	s.mu.RLock()
@@ -221,6 +263,14 @@ func (s *RemixService) CreateTask(req model.RemixRequest) (*model.RemixTask, err
 	}
 	if req.Duration <= 0 {
 		req.Duration = 30
+	}
+	if req.BackgroundMusicID != "" {
+		s.mu.RLock()
+		_, exists := s.backgroundMusic[req.BackgroundMusicID]
+		s.mu.RUnlock()
+		if !exists {
+			return nil, fmt.Errorf("không tìm thấy tệp nhạc nền đã tải lên")
+		}
 	}
 	if req.CutSensitivity == "" {
 		req.CutSensitivity = "medium"
@@ -300,6 +350,7 @@ func (s *RemixService) processRemixTask(taskID string) {
 			inputPaths = append(inputPaths, u.Path)
 		}
 	}
+	backgroundMusicPath := s.backgroundMusic[task.Request.BackgroundMusicID]
 	s.mu.RUnlock()
 
 	montageDuration := float64(task.Request.Duration)
@@ -410,6 +461,7 @@ func (s *RemixService) processRemixTask(taskID string) {
 				task.Request.RemixMode,
 				subtitleSettings,
 				attempt,
+				backgroundMusicPath,
 			)
 			if err != nil {
 				if candidatePath != "" {

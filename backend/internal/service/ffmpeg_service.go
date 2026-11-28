@@ -103,6 +103,7 @@ func (f *FFmpegService) GenerateRemixVideo(
 	remixMode string,
 	subtitles SubtitleSettings,
 	variant int,
+	backgroundMusicPath string,
 ) (string, string, int64, error) {
 	outFilename := fmt.Sprintf("remix_%s_%d.mp4", taskID[:8], index+1)
 	if variant > 0 {
@@ -116,7 +117,7 @@ func (f *FFmpegService) GenerateRemixVideo(
 	if len(inputPaths) == 0 {
 		return "", "", 0, fmt.Errorf("không có video nguồn để cắt ghép")
 	}
-	if err := f.runFFmpegRemix(index, inputPaths, outPath, duration, cutSensitivity, deduplication, narrationPath, remixMode, subtitles, variant); err != nil {
+	if err := f.runFFmpegRemix(index, inputPaths, outPath, duration, cutSensitivity, deduplication, narrationPath, remixMode, subtitles, variant, backgroundMusicPath); err != nil {
 		_ = os.Remove(outPath)
 		return "", "", 0, fmt.Errorf("không thể cắt ghép video: %w", err)
 	}
@@ -138,6 +139,7 @@ func (f *FFmpegService) runFFmpegRemix(
 	remixMode string,
 	subtitles SubtitleSettings,
 	variant int,
+	backgroundMusicPath string,
 ) error {
 	// Build video resolution and scale filter (defaults to vertical 9:16)
 	var vfFilters []string
@@ -251,9 +253,22 @@ func (f *FFmpegService) runFFmpegRemix(
 			narrationIndex, montageDuration,
 		))
 	}
+	audioOutput := "[aout]"
+	if backgroundMusicPath != "" {
+		musicIndex := len(selectedSegments)
+		if narrationPath != "" {
+			musicIndex++
+		}
+		args = append(args, "-stream_loop", "-1", "-i", backgroundMusicPath)
+		filterParts = append(filterParts, fmt.Sprintf(
+			"[%d:a:0]atrim=duration=%.6f,asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.18[music];[aout][music]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.95[amixed]",
+			musicIndex, montageDuration,
+		))
+		audioOutput = "[amixed]"
+	}
 	args = append(args,
 		"-filter_complex", strings.Join(filterParts, ";"),
-		"-map", videoOutput, "-map", "[aout]", "-t", fmt.Sprintf("%.6f", montageDuration),
+		"-map", videoOutput, "-map", audioOutput, "-t", fmt.Sprintf("%.6f", montageDuration),
 		"-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", outPath,
 	)
 

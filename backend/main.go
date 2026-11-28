@@ -225,6 +225,7 @@ func main() {
 	// API routes
 	mux.HandleFunc("GET /api/health", h.HealthCheck)
 	mux.HandleFunc("POST /api/upload", h.UploadVideo)
+	mux.HandleFunc("POST /api/upload/background-music", h.UploadBackgroundMusic)
 	mux.HandleFunc("GET /api/uploads", h.GetUploads)
 	mux.HandleFunc("GET /api/tts/voices", h.GetVoices)
 	mux.HandleFunc("POST /api/tts/preview", h.PreviewTTS)

@@ -15,6 +15,8 @@ import (
 	"ai-ads-studio/backend/internal/service"
 )
 
+const maxBackgroundMusicSize = 100 << 20
+
 type Handler struct {
 	RemixService *service.RemixService
 	TTSService   *service.TTSService
@@ -64,6 +66,43 @@ func (h *Handler) UploadVideo(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusCreated, map[string]any{
 		"message": "Upload successful",
 		"data":    uploaded,
+	})
+}
+
+func (h *Handler) UploadBackgroundMusic(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBackgroundMusicSize+(1<<20))
+	if err := r.ParseMultipartForm(maxBackgroundMusicSize); err != nil {
+		status := http.StatusBadRequest
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		http.Error(w, "Không thể đọc tệp nhạc nền: "+err.Error(), status)
+		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+
+	files := r.MultipartForm.File["file"]
+	if len(files) != 1 {
+		http.Error(w, "Vui lòng tải lên đúng một tệp nhạc nền.", http.StatusBadRequest)
+		return
+	}
+	if files[0].Size > maxBackgroundMusicSize {
+		http.Error(w, "Tệp nhạc nền vượt quá giới hạn 100 MB.", http.StatusRequestEntityTooLarge)
+		return
+	}
+	id, err := h.RemixService.SaveBackgroundMusic(files[0])
+	if err != nil {
+		http.Error(w, "Không thể lưu tệp nhạc nền: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	respondJSON(w, http.StatusCreated, map[string]any{
+		"data": map[string]string{
+			"id":       id,
+			"filename": filepath.Base(files[0].Filename),
+		},
 	})
 }
 
