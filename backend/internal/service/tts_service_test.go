@@ -1,13 +1,167 @@
 package service
 
 import (
+	"bytes"
+	"crypto/md5"
+	"encoding/hex"
+	"fmt"
 	"math"
+	"mime/multipart"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"net/http/httptest"
 )
+
+func TestCustomVoiceProfileLifecycleAndScriptCalibration(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+
+	workDir := t.TempDir()
+	samplePath := filepath.Join(workDir, "sample.mp3")
+	if output, err := exec.Command(ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=12", "-c:a", "libmp3lame", samplePath).CombinedOutput(); err != nil {
+		t.Fatalf("create voice sample: %v: %s", err, output)
+	}
+	sample, err := os.ReadFile(samplePath)
+	if err != nil {
+		t.Fatalf("read voice sample: %v", err)
+	}
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("file", "my-voice.mp3")
+	if err != nil {
+		t.Fatalf("create multipart voice sample: %v", err)
+	}
+	if _, err := part.Write(sample); err != nil {
+		t.Fatalf("write multipart voice sample: %v", err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatalf("close multipart voice sample: %v", err)
+	}
+	request := httptest.NewRequest("POST", "/upload", &body)
+	request.Header.Set("Content-Type", form.FormDataContentType())
+	if err := request.ParseMultipartForm(1 << 20); err != nil {
+		t.Fatalf("parse multipart voice sample: %v", err)
+	}
+	defer request.MultipartForm.RemoveAll()
+
+	audioDir := filepath.Join(workDir, "audio")
+	voiceDir := filepath.Join(workDir, "voices")
+	service := NewTTSServiceWithVoiceDir(audioDir, voiceDir)
+	voice, err := service.SaveCustomVoice(request.MultipartForm.File["file"][0], "Giọng quảng cáo của tôi")
+	if err != nil {
+		t.Fatalf("SaveCustomVoice() error = %v", err)
+	}
+	if voice.Name != "Giọng quảng cáo của tôi" {
+		t.Fatalf("saved voice name = %q, want custom display name", voice.Name)
+	}
+	if !strings.HasPrefix(voice.ID, "custom-") {
+		t.Fatalf("custom voice ID = %q, want custom- prefix", voice.ID)
+	}
+	savedPath, exists := service.customVoicePath(voice.ID)
+	if !exists || filepath.Ext(savedPath) != ".wav" {
+		t.Fatalf("custom voice path = %q, exists = %t; want normalized WAV", savedPath, exists)
+	}
+	duration, err := probeDuration(savedPath)
+	if err != nil || math.Abs(duration-12) > 0.1 {
+		t.Fatalf("normalized MP3 sample duration = %v, %v; want about 12 seconds", duration, err)
+	}
+
+	restartedService := NewTTSServiceWithVoiceDir(audioDir, voiceDir)
+	voices, err := restartedService.GetCustomVoices()
+	if err != nil || len(voices) != 1 || voices[0].ID != voice.ID || voices[0].Name != "Giọng quảng cáo của tôi" {
+		t.Fatalf("GetCustomVoices() = %#v, %v; want uploaded custom voice", voices, err)
+	}
+	if rate, err := restartedService.estimateSyllablesPerSecond(voice.ID); err != nil || rate != 4 {
+		t.Fatalf("estimateSyllablesPerSecond(custom) = %v, %v; want local default rate 4", rate, err)
+	}
+	updatedVoice, err := restartedService.UpdateCustomVoiceName(voice.ID, "Giọng quay video")
+	if err != nil || updatedVoice.Name != "Giọng quay video" {
+		t.Fatalf("UpdateCustomVoiceName() = %+v, %v; want renamed voice", updatedVoice, err)
+	}
+	renamedService := NewTTSServiceWithVoiceDir(audioDir, voiceDir)
+	renamedVoices, err := renamedService.GetCustomVoices()
+	if err != nil || len(renamedVoices) != 1 || renamedVoices[0].Name != "Giọng quay video" {
+		t.Fatalf("GetCustomVoices() after rename = %#v, %v; want persisted display name", renamedVoices, err)
+	}
+	if err := restartedService.DeleteCustomVoice(voice.ID); err != nil {
+		t.Fatalf("DeleteCustomVoice() error = %v", err)
+	}
+	if _, exists := restartedService.customVoicePath(voice.ID); exists {
+		t.Fatal("custom voice remained registered after deletion")
+	}
+}
+
+func TestMigrateCustomVoiceProfilesToModelsDirectory(t *testing.T) {
+	workDir := t.TempDir()
+	legacyDir := filepath.Join(workDir, "storage", "voice_profiles")
+	modelsDir := filepath.Join(workDir, "models")
+	if err := os.MkdirAll(legacyDir, 0755); err != nil {
+		t.Fatalf("create legacy voice directory: %v", err)
+	}
+	voiceID := "custom-existing"
+	legacySample := filepath.Join(legacyDir, voiceID+".wav")
+	if err := os.WriteFile(legacySample, []byte("voice sample"), 0600); err != nil {
+		t.Fatalf("create legacy voice sample: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "unrelated.txt"), []byte("keep"), 0600); err != nil {
+		t.Fatalf("create unrelated legacy file: %v", err)
+	}
+
+	if err := MigrateCustomVoiceProfiles(legacyDir, modelsDir); err != nil {
+		t.Fatalf("MigrateCustomVoiceProfiles() error = %v", err)
+	}
+	if _, err := os.Stat(legacySample); !os.IsNotExist(err) {
+		t.Fatalf("legacy voice sample still exists, stat error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(modelsDir, voiceID+".wav")); err != nil {
+		t.Fatalf("migrated voice sample not found: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(legacyDir, "unrelated.txt")); err != nil {
+		t.Fatalf("unrelated legacy file was changed: %v", err)
+	}
+
+	svc := NewTTSServiceWithVoiceDir(t.TempDir(), modelsDir)
+	voices, err := svc.GetCustomVoices()
+	if err != nil || len(voices) != 1 || voices[0].ID != voiceID {
+		t.Fatalf("GetCustomVoices() after migration = %#v, %v; want migrated voice", voices, err)
+	}
+}
+
+func TestCustomVoicePreviewReusesValidGeneratedAudio(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+
+	audioDir := t.TempDir()
+	voiceID := "custom-cached"
+	text := "Đây là bản nghe thử giọng."
+	rate := 0.8
+	targetDuration := 5.0
+	hash := md5.Sum([]byte(fmt.Sprintf("%s_%s_%.2f_%.3f", text, voiceID, rate, targetDuration)))
+	cachedPath := filepath.Join(audioDir, fmt.Sprintf("speech_%s.wav", hex.EncodeToString(hash[:8])))
+	if output, err := exec.Command(ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=5", "-c:a", "pcm_s16le", cachedPath).CombinedOutput(); err != nil {
+		t.Fatalf("create cached preview: %v: %s", err, output)
+	}
+
+	svc := NewTTSServiceWithVoiceDir(audioDir, t.TempDir())
+	svc.PiperPython = filepath.Join(t.TempDir(), "python-must-not-run.exe")
+	svc.customVoices[voiceID] = filepath.Join(t.TempDir(), "reference.wav")
+
+	got, err := svc.GenerateSpeechForDuration(text, voiceID, rate, targetDuration)
+	if err != nil {
+		t.Fatalf("GenerateSpeechForDuration() error = %v; want cached preview", err)
+	}
+	if got != cachedPath {
+		t.Fatalf("GenerateSpeechForDuration() = %q, want cached path %q", got, cachedPath)
+	}
+}
 
 func TestHasCompleteSentenceEnding(t *testing.T) {
 	tests := []struct {

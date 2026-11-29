@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"ai-ads-studio/backend/internal/model"
 	"ai-ads-studio/backend/internal/service"
@@ -120,6 +122,93 @@ func (h *Handler) GetVoices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respondJSON(w, http.StatusOK, map[string]any{"data": voices})
+}
+
+func (h *Handler) UploadCustomVoice(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, (25<<20)+(1<<20))
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		status := http.StatusBadRequest
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		http.Error(w, "Không thể đọc mẫu giọng: "+err.Error(), status)
+		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	if r.FormValue("consent") != "true" {
+		http.Error(w, "Cần xác nhận quyền sử dụng mẫu giọng trước khi tải lên.", http.StatusBadRequest)
+		return
+	}
+	files := r.MultipartForm.File["file"]
+	if len(files) != 1 {
+		http.Error(w, "Vui lòng tải lên đúng một tệp mẫu giọng.", http.StatusBadRequest)
+		return
+	}
+	voice, err := h.TTSService.SaveCustomVoice(files[0], r.FormValue("name"))
+	if err != nil {
+		http.Error(w, "Không thể lưu mẫu giọng: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	respondJSON(w, http.StatusCreated, map[string]any{"data": voice})
+}
+
+func (h *Handler) DeleteCustomVoice(w http.ResponseWriter, r *http.Request) {
+	voiceID := r.PathValue("id")
+	if err := h.TTSService.DeleteCustomVoice(voiceID); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, "Không thể xóa giọng tùy chỉnh: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) UpdateCustomVoiceName(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	var request struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		http.Error(w, "Không thể đọc tên giọng: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	request.Name = strings.TrimSpace(request.Name)
+	if request.Name == "" {
+		http.Error(w, "Tên giọng không được để trống.", http.StatusBadRequest)
+		return
+	}
+	if utf8.RuneCountInString(request.Name) > 60 {
+		http.Error(w, "Tên giọng không được vượt quá 60 ký tự.", http.StatusBadRequest)
+		return
+	}
+	voice, err := h.TTSService.UpdateCustomVoiceName(r.PathValue("id"), request.Name)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, "Không thể cập nhật tên giọng: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	respondJSON(w, http.StatusOK, map[string]any{"data": voice})
+}
+
+func (h *Handler) GetCustomVoiceSample(w http.ResponseWriter, r *http.Request) {
+	samplePath, err := h.TTSService.GetCustomVoiceSamplePath(r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, "Không thể đọc mẫu giọng: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	http.ServeFile(w, r, samplePath)
 }
 
 func (h *Handler) PreviewTTS(w http.ResponseWriter, r *http.Request) {

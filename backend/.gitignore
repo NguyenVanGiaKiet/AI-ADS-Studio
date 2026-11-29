@@ -6,8 +6,11 @@
 *.exe
 
 storage/outputs/videos.json
+storage/voice_profiles/
 models/*.onnx
 models/*.onnx.json
+models/custom-*.wav
+models/custom-*.json
 .env
 config.env
 release/

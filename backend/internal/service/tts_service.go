@@ -9,15 +9,18 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"ai-ads-studio/backend/internal/model"
 )
@@ -35,15 +38,23 @@ var vietnameseCSASpeakers = []string{"Ngọc Lan", "Minh Anh", "Quang Huy", "Thu
 
 type TTSService struct {
 	AudioDir           string
+	CustomVoicesDir    string
 	GroqAPIKey         string
 	GroqModel          string
 	PiperPython        string
 	VoiceModelPath     string
 	calibrationMu      sync.Mutex
+	customSpeechMu     sync.Mutex
+	customVoiceMu      sync.RWMutex
+	customVoices       map[string]string
 	syllablesPerSecond map[string]float64
 }
 
 func NewTTSService(audioDir string) *TTSService {
+	return NewTTSServiceWithVoiceDir(audioDir, filepath.Join(audioDir, "custom-voices"))
+}
+
+func NewTTSServiceWithVoiceDir(audioDir, customVoicesDir string) *TTSService {
 	groqModel := os.Getenv("GROQ_MODEL")
 	if groqModel == "" {
 		groqModel = "qwen/qwen3.8-27b"
@@ -53,13 +64,16 @@ func NewTTSService(audioDir string) *TTSService {
 	if voiceModelPath == "" {
 		voiceModelPath = findBundledVoiceModel()
 	}
-	return &TTSService{
-		AudioDir:       audioDir,
-		GroqAPIKey:     os.Getenv("GROQ_API_KEY"),
-		GroqModel:      groqModel,
-		PiperPython:    piperPython,
-		VoiceModelPath: voiceModelPath,
+	service := &TTSService{
+		AudioDir:        audioDir,
+		CustomVoicesDir: customVoicesDir,
+		GroqAPIKey:      os.Getenv("GROQ_API_KEY"),
+		GroqModel:       groqModel,
+		PiperPython:     piperPython,
+		VoiceModelPath:  voiceModelPath,
+		customVoices:    make(map[string]string),
 	}
+	return service
 }
 
 func resolvePackagedAsset(parts ...string) (string, bool) {
@@ -161,7 +175,303 @@ func (s *TTSService) GetVoices() ([]model.VoiceOption, error) {
 	if len(voices) == 0 {
 		return nil, fmt.Errorf("không tìm thấy model Piper tiếng Việt; hãy kiểm tra thư mục backend/models")
 	}
+	customVoices, err := s.GetCustomVoices()
+	if err != nil {
+		return nil, err
+	}
+	return append(voices, customVoices...), nil
+}
+
+func (s *TTSService) GetCustomVoices() ([]model.VoiceOption, error) {
+	entries, err := os.ReadDir(s.CustomVoicesDir)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("không thể đọc danh sách giọng tùy chỉnh: %w", err)
+	}
+
+	voices := make([]model.VoiceOption, 0)
+	s.customVoiceMu.Lock()
+	defer s.customVoiceMu.Unlock()
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(entry.Name()))
+		if !isSupportedVoiceSampleExtension(ext) {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+		if !strings.HasPrefix(id, "custom-") {
+			continue
+		}
+		path := filepath.Join(s.CustomVoicesDir, entry.Name())
+		name := defaultCustomVoiceName(id)
+		metadata, err := os.ReadFile(customVoiceMetadataPath(path))
+		if err == nil {
+			var profile customVoiceMetadata
+			if err := json.Unmarshal(metadata, &profile); err != nil {
+				return nil, fmt.Errorf("không thể đọc tên giọng tùy chỉnh %q: %w", id, err)
+			}
+			if strings.TrimSpace(profile.Name) != "" {
+				name = profile.Name
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("không thể đọc tên giọng tùy chỉnh %q: %w", id, err)
+		}
+		s.customVoices[id] = path
+		voices = append(voices, customVoiceOption(id, name))
+	}
+	sort.Slice(voices, func(i, j int) bool {
+		return voices[i].ID < voices[j].ID
+	})
 	return voices, nil
+}
+
+func defaultCustomVoiceName(id string) string {
+	shortID := strings.TrimPrefix(id, "custom-")
+	if len(shortID) > 4 {
+		shortID = shortID[len(shortID)-4:]
+	}
+	return "Giọng của tôi · " + shortID
+}
+
+func customVoiceOption(id, name string) model.VoiceOption {
+	return model.VoiceOption{
+		ID:          id,
+		Name:        name,
+		Description: "Clone từ mẫu giọng lưu trên thiết bị này.",
+		Gender:      "neutral",
+		Style:       "Vietnamese",
+	}
+}
+
+type customVoiceMetadata struct {
+	Name string `json:"name"`
+}
+
+func customVoiceMetadataPath(voicePath string) string {
+	return strings.TrimSuffix(voicePath, filepath.Ext(voicePath)) + ".json"
+}
+
+func (s *TTSService) UpdateCustomVoiceName(id, name string) (model.VoiceOption, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return model.VoiceOption{}, fmt.Errorf("tên giọng không được để trống")
+	}
+	if utf8.RuneCountInString(name) > 60 {
+		return model.VoiceOption{}, fmt.Errorf("tên giọng không được vượt quá 60 ký tự")
+	}
+
+	s.customVoiceMu.Lock()
+	defer s.customVoiceMu.Unlock()
+	path, exists := s.customVoices[id]
+	if !strings.HasPrefix(id, "custom-") || !exists {
+		return model.VoiceOption{}, os.ErrNotExist
+	}
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return model.VoiceOption{}, os.ErrNotExist
+		}
+		return model.VoiceOption{}, fmt.Errorf("không thể kiểm tra mẫu giọng: %w", err)
+	}
+	metadata, err := json.Marshal(customVoiceMetadata{Name: name})
+	if err != nil {
+		return model.VoiceOption{}, fmt.Errorf("không thể mã hóa tên giọng tùy chỉnh: %w", err)
+	}
+	if err := os.WriteFile(customVoiceMetadataPath(path), metadata, 0600); err != nil {
+		return model.VoiceOption{}, fmt.Errorf("không thể lưu tên giọng tùy chỉnh: %w", err)
+	}
+	return customVoiceOption(id, name), nil
+}
+
+func isSupportedVoiceSampleExtension(ext string) bool {
+	switch ext {
+	case ".wav", ".mp3", ".m4a", ".aac", ".ogg", ".flac":
+		return true
+	default:
+		return false
+	}
+}
+
+func MigrateCustomVoiceProfiles(sourceDir, destinationDir string) error {
+	sourcePath, err := filepath.Abs(sourceDir)
+	if err != nil {
+		return fmt.Errorf("không thể xác định thư mục mẫu giọng cũ: %w", err)
+	}
+	destinationPath, err := filepath.Abs(destinationDir)
+	if err != nil {
+		return fmt.Errorf("không thể xác định thư mục model giọng: %w", err)
+	}
+	if filepath.Clean(sourcePath) == filepath.Clean(destinationPath) {
+		return nil
+	}
+
+	entries, err := os.ReadDir(sourcePath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("không thể đọc thư mục mẫu giọng cũ: %w", err)
+	}
+	if err := os.MkdirAll(destinationPath, 0755); err != nil {
+		return fmt.Errorf("không thể tạo thư mục model để lưu giọng: %w", err)
+	}
+	for _, entry := range entries {
+		ext := strings.ToLower(filepath.Ext(entry.Name()))
+		isVoiceSample := isSupportedVoiceSampleExtension(ext)
+		isMetadata := ext == ".json"
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "custom-") || (!isVoiceSample && !isMetadata) {
+			continue
+		}
+		source := filepath.Join(sourcePath, entry.Name())
+		destination := filepath.Join(destinationPath, entry.Name())
+		if _, err := os.Stat(destination); err == nil {
+			return fmt.Errorf("không thể di chuyển mẫu giọng %q vì tệp đích đã tồn tại", entry.Name())
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("không thể kiểm tra vị trí lưu mẫu giọng %q: %w", entry.Name(), err)
+		}
+		if err := os.Rename(source, destination); err != nil {
+			return fmt.Errorf("không thể di chuyển mẫu giọng %q sang thư mục model: %w", entry.Name(), err)
+		}
+	}
+	return nil
+}
+
+const (
+	minCustomVoiceDuration = 3.0
+	maxCustomVoiceDuration = 30.0
+)
+
+func (s *TTSService) SaveCustomVoice(fileHeader *multipart.FileHeader, displayName string) (model.VoiceOption, error) {
+	displayName = strings.TrimSpace(displayName)
+	if utf8.RuneCountInString(displayName) > 60 {
+		return model.VoiceOption{}, fmt.Errorf("tên giọng không được vượt quá 60 ký tự")
+	}
+	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
+	if !isSupportedVoiceSampleExtension(ext) {
+		return model.VoiceOption{}, fmt.Errorf("định dạng mẫu giọng không được hỗ trợ: %q", ext)
+	}
+	if fileHeader.Size <= 0 || fileHeader.Size > 25<<20 {
+		return model.VoiceOption{}, fmt.Errorf("mẫu giọng phải có dung lượng từ 1 byte đến 25 MB")
+	}
+
+	file, err := fileHeader.Open()
+	if err != nil {
+		return model.VoiceOption{}, fmt.Errorf("không thể mở mẫu giọng: %w", err)
+	}
+	defer file.Close()
+
+	if err := os.MkdirAll(s.CustomVoicesDir, 0755); err != nil {
+		return model.VoiceOption{}, fmt.Errorf("không thể tạo thư mục lưu giọng tùy chỉnh: %w", err)
+	}
+	id := "custom-" + generateID()
+	if displayName == "" {
+		displayName = defaultCustomVoiceName(id)
+	}
+	inputPath := filepath.Join(s.CustomVoicesDir, id+"_source"+ext)
+	savedPath := filepath.Join(s.CustomVoicesDir, id+".wav")
+	out, err := os.Create(inputPath)
+	if err != nil {
+		return model.VoiceOption{}, fmt.Errorf("không thể tạo tệp mẫu giọng: %w", err)
+	}
+	size, copyErr := io.Copy(out, file)
+	closeErr := out.Close()
+	if copyErr != nil {
+		_ = os.Remove(inputPath)
+		return model.VoiceOption{}, fmt.Errorf("không thể lưu mẫu giọng: %w", copyErr)
+	}
+	if closeErr != nil {
+		_ = os.Remove(inputPath)
+		return model.VoiceOption{}, fmt.Errorf("không thể hoàn tất mẫu giọng: %w", closeErr)
+	}
+	if size <= 0 || size > 25<<20 {
+		_ = os.Remove(inputPath)
+		return model.VoiceOption{}, fmt.Errorf("mẫu giọng phải có dung lượng từ 1 byte đến 25 MB")
+	}
+
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		_ = os.Remove(inputPath)
+		return model.VoiceOption{}, fmt.Errorf("ffmpeg chưa được cài để chuẩn hóa mẫu giọng")
+	}
+	convert := exec.Command(ffmpeg,
+		"-hide_banner", "-loglevel", "error", "-y",
+		"-i", inputPath, "-map", "0:a:0", "-vn",
+		"-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le",
+		savedPath,
+	)
+	if output, err := convert.CombinedOutput(); err != nil {
+		_ = os.Remove(inputPath)
+		_ = os.Remove(savedPath)
+		return model.VoiceOption{}, fmt.Errorf("không thể chuyển mẫu giọng thành WAV: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	_ = os.Remove(inputPath)
+
+	duration, err := probeDuration(savedPath)
+	if err != nil {
+		_ = os.Remove(savedPath)
+		return model.VoiceOption{}, fmt.Errorf("không đọc được tệp mẫu giọng sau khi chuẩn hóa: %w", err)
+	}
+	if duration < minCustomVoiceDuration || duration > maxCustomVoiceDuration {
+		_ = os.Remove(savedPath)
+		return model.VoiceOption{}, fmt.Errorf("mẫu giọng tải lên cần dài từ %.0f đến %.0f giây (hiện tại %.1f giây)", minCustomVoiceDuration, maxCustomVoiceDuration, duration)
+	}
+	metadata, err := json.Marshal(customVoiceMetadata{Name: displayName})
+	if err != nil {
+		_ = os.Remove(savedPath)
+		return model.VoiceOption{}, fmt.Errorf("không thể mã hóa tên giọng tùy chỉnh: %w", err)
+	}
+	if err := os.WriteFile(customVoiceMetadataPath(savedPath), metadata, 0600); err != nil {
+		_ = os.Remove(savedPath)
+		return model.VoiceOption{}, fmt.Errorf("không thể lưu tên giọng tùy chỉnh: %w", err)
+	}
+
+	s.customVoiceMu.Lock()
+	s.customVoices[id] = savedPath
+	s.customVoiceMu.Unlock()
+	return customVoiceOption(id, displayName), nil
+}
+
+func (s *TTSService) DeleteCustomVoice(id string) error {
+	s.customVoiceMu.Lock()
+	path, exists := s.customVoices[id]
+	if !exists {
+		s.customVoiceMu.Unlock()
+		return os.ErrNotExist
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		s.customVoiceMu.Unlock()
+		return fmt.Errorf("không thể xóa mẫu giọng: %w", err)
+	}
+	delete(s.customVoices, id)
+	s.customVoiceMu.Unlock()
+	if err := os.Remove(customVoiceMetadataPath(path)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("không thể xóa tên mẫu giọng: %w", err)
+	}
+	return nil
+}
+
+func (s *TTSService) customVoicePath(id string) (string, bool) {
+	s.customVoiceMu.RLock()
+	defer s.customVoiceMu.RUnlock()
+	path, exists := s.customVoices[id]
+	return path, exists
+}
+
+func (s *TTSService) GetCustomVoiceSamplePath(id string) (string, error) {
+	if !strings.HasPrefix(id, "custom-") {
+		return "", os.ErrNotExist
+	}
+	path, exists := s.customVoicePath(id)
+	if !exists {
+		return "", os.ErrNotExist
+	}
+	if _, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("không thể đọc mẫu giọng: %w", err)
+	}
+	return path, nil
 }
 
 func (s *TTSService) resolveVoice(voiceID string) (string, *int, error) {
@@ -182,6 +492,9 @@ func (s *TTSService) resolveVoice(voiceID string) (string, *int, error) {
 		}
 		return filepath.Join(modelsDir, vietnameseCSAModel), &speakerID, nil
 	default:
+		if strings.HasPrefix(voiceID, "custom-") {
+			return "", nil, fmt.Errorf("không tìm thấy giọng tùy chỉnh %q; hãy tải lại mẫu giọng", voiceID)
+		}
 		return "", nil, fmt.Errorf("giọng đọc %q không được hỗ trợ; hãy chọn một giọng Piper tiếng Việt", voiceID)
 	}
 }
@@ -230,6 +543,9 @@ func (s *TTSService) GenerateSpeechForDuration(text, voice string, rate, targetD
 	if err := os.MkdirAll(s.AudioDir, 0755); err != nil {
 		return "", fmt.Errorf("không thể tạo thư mục lưu giọng đọc: %w", err)
 	}
+	if referencePath, isCustomVoice := s.customVoicePath(voice); isCustomVoice {
+		return s.generateClonedSpeechForDuration(text, voice, referencePath, rate, targetDuration)
+	}
 	modelPath, speakerID, err := s.resolveVoice(voice)
 	if err != nil {
 		return "", err
@@ -260,17 +576,65 @@ func (s *TTSService) GenerateSpeechForDuration(text, voice string, rate, targetD
 		}
 		return "", fmt.Errorf("không thể chạy Piper TTS cục bộ (hãy cài piper-tts vào Python backend): %w: %s", err, strings.TrimSpace(string(output)))
 	}
+	return s.finalizeGeneratedSpeech(ctx, rawAudioPath, audioPath, rate, targetDuration, "Piper")
+}
+
+func (s *TTSService) generateClonedSpeechForDuration(text, voice, referencePath string, rate, targetDuration float64) (string, error) {
+	hash := md5.Sum([]byte(fmt.Sprintf("%s_%s_%.2f_%.3f", text, voice, rate, targetDuration)))
+	audioPath := filepath.Join(s.AudioDir, fmt.Sprintf("speech_%s.wav", hex.EncodeToString(hash[:8])))
+	rawAudioPath := filepath.Join(s.AudioDir, fmt.Sprintf("speech_%s_raw.wav", hex.EncodeToString(hash[:8])))
+
+	s.customSpeechMu.Lock()
+	defer s.customSpeechMu.Unlock()
+	if isValidCachedSpeech(audioPath, targetDuration) {
+		return audioPath, nil
+	}
+
+	helperPath, ok := resolvePackagedAsset("scripts", "generate_vieneu_speech.py")
+	if !ok {
+		return "", fmt.Errorf("không tìm thấy script chạy VieNeu TTS cục bộ")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.PiperPython, helperPath, referencePath, rawAudioPath)
+	cmd.Stdin = strings.NewReader(text)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		_ = os.Remove(rawAudioPath)
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("VieNeu TTS chạy quá thời gian cho phép: %w", ctx.Err())
+		}
+		return "", fmt.Errorf("không thể clone giọng đọc cục bộ bằng VieNeu (hãy cài vieneu vào Python backend): %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return s.finalizeGeneratedSpeech(ctx, rawAudioPath, audioPath, rate, targetDuration, "VieNeu")
+}
+
+func isValidCachedSpeech(audioPath string, targetDuration float64) bool {
+	info, err := os.Stat(audioPath)
+	if err != nil || info.Size() <= 44 {
+		return false
+	}
+	duration, err := probeDuration(audioPath)
+	if err != nil {
+		return false
+	}
+	return targetDuration <= 0 || math.Abs(duration-targetDuration) <= 0.1
+}
+
+func (s *TTSService) finalizeGeneratedSpeech(ctx context.Context, rawAudioPath, audioPath string, rate, targetDuration float64, engine string) (string, error) {
 	info, err := os.Stat(rawAudioPath)
 	if err != nil {
-		return "", fmt.Errorf("Piper không tạo được tệp giọng đọc: %w", err)
+		return "", fmt.Errorf("%s không tạo được tệp giọng đọc: %w", engine, err)
 	}
 	if info.Size() <= 44 {
-		return "", fmt.Errorf("Piper tạo ra tệp giọng đọc rỗng hoặc không hợp lệ")
+		_ = os.Remove(rawAudioPath)
+		return "", fmt.Errorf("%s tạo ra tệp giọng đọc rỗng hoặc không hợp lệ", engine)
 	}
 	rawDuration, err := probeDuration(rawAudioPath)
 	if err != nil {
 		_ = os.Remove(rawAudioPath)
-		return "", fmt.Errorf("không thể đo thời lượng giọng đọc Piper: %w", err)
+		return "", fmt.Errorf("không thể đo thời lượng giọng đọc %s: %w", engine, err)
 	}
 	tempo := rate
 	if targetDuration > 0 {
@@ -288,13 +652,13 @@ func (s *TTSService) GenerateSpeechForDuration(text, voice string, rate, targetD
 			fmt.Sprintf("atrim=duration=%.6f", targetDuration),
 		)
 	}
-	cmd = exec.CommandContext(ctx, ffmpeg,
+	cmd := exec.CommandContext(ctx, ffmpeg,
 		"-hide_banner", "-loglevel", "error", "-y",
 		"-i", rawAudioPath,
 		"-filter:a", strings.Join(audioFilters, ","),
 		"-c:a", "pcm_s16le", audioPath,
 	)
-	output, err = cmd.CombinedOutput()
+	output, err := cmd.CombinedOutput()
 	_ = os.Remove(rawAudioPath)
 	if err != nil {
 		_ = os.Remove(audioPath)
@@ -389,6 +753,12 @@ func (s *TTSService) GenerateDistinctScript(productDescription, style string, du
 }
 
 func (s *TTSService) estimateSyllablesPerSecond(voice string) (float64, error) {
+	if strings.HasPrefix(voice, "custom-") {
+		if _, exists := s.customVoicePath(voice); !exists {
+			return 0, fmt.Errorf("không tìm thấy giọng tùy chỉnh %q", voice)
+		}
+		return 4, nil
+	}
 	modelPath, speakerID, err := s.resolveVoice(voice)
 	if err != nil {
 		return 0, err

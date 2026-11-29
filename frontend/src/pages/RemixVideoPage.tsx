@@ -4,9 +4,11 @@ import { ACCENTS, API_BASE, apiFetch } from './shared';
 type DeduplicationLevel = 'off' | 'light' | 'medium' | 'strong';
 
 const ACTIVE_REMIX_TASK_KEY = 'ai-ads-studio:active-remix-task';
+const SELECTED_TTS_VOICE_KEY = 'ai-ads-studio:selected-tts-voice';
 const VOICE_PREVIEW_TEXT = 'AI ADS Studio là nền tảng AI giúp tự động hóa quy trình tạo video quảng cáo chuyên nghiệp từ hình ảnh và thông tin sản phẩm, nhanh chóng, dễ dàng và tiết kiệm chi phí.';
 const ACCEPTED_VIDEO_TYPES = ['mp4', 'mov', 'avi', 'mkv', 'webm'];
 const ACCEPTED_AUDIO_TYPES = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'];
+const MAX_CUSTOM_VOICE_SIZE = 25 * 1024 * 1024;
 
 interface OutputVideo {
   id: string;
@@ -51,6 +53,51 @@ function sourceFileKey(file: File) {
 function formatDuration(seconds: number) {
   const rounded = Math.max(0, Math.round(seconds));
   return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, '0')}`;
+}
+
+async function convertRecordingToWav(recording: Blob) {
+  const audioContext = new AudioContext();
+  try {
+    const audio = await audioContext.decodeAudioData(await recording.arrayBuffer());
+    const channelCount = audio.numberOfChannels;
+    const frameCount = audio.length;
+    const dataSize = frameCount * channelCount * 2;
+    const wav = new ArrayBuffer(44 + dataSize);
+    const view = new DataView(wav);
+    const writeString = (offset: number, value: string) => {
+      for (let index = 0; index < value.length; index += 1) {
+        view.setUint8(offset + index, value.charCodeAt(index));
+      }
+    };
+
+    writeString(0, 'RIFF');
+    view.setUint32(4, 36 + dataSize, true);
+    writeString(8, 'WAVE');
+    writeString(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, channelCount, true);
+    view.setUint32(24, audio.sampleRate, true);
+    view.setUint32(28, audio.sampleRate * channelCount * 2, true);
+    view.setUint16(32, channelCount * 2, true);
+    view.setUint16(34, 16, true);
+    writeString(36, 'data');
+    view.setUint32(40, dataSize, true);
+
+    const channels = Array.from({ length: channelCount }, (_, index) => audio.getChannelData(index));
+    let offset = 44;
+    for (let frame = 0; frame < frameCount; frame += 1) {
+      for (let channel = 0; channel < channelCount; channel += 1) {
+        const sample = Math.max(-1, Math.min(1, channels[channel][frame]));
+        view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+        offset += 2;
+      }
+    }
+
+    return new File([wav], `voice-sample-${Date.now()}.wav`, { type: 'audio/wav' });
+  } finally {
+    await audioContext.close();
+  }
 }
 
 function resolutionLabel(height: number) {
@@ -193,6 +240,14 @@ const panelClassNames = [
 export default function RemixVideoPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backgroundMusicInputRef = useRef<HTMLInputElement>(null);
+  const customVoiceInputRef = useRef<HTMLInputElement>(null);
+  const voiceRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceRecordingStreamRef = useRef<MediaStream | null>(null);
+  const voiceRecordingChunksRef = useRef<Blob[]>([]);
+  const voiceRecordingStartRef = useRef(0);
+  const voiceRecordingTimerRef = useRef<number | null>(null);
+  const shouldSaveVoiceRecordingRef = useRef(false);
+  const recordedVoiceAudioRef = useRef<HTMLAudioElement | null>(null);
   const [videos, setVideos] = useState<File[]>([]);
   const [backgroundMusic, setBackgroundMusic] = useState<File | null>(null);
   const [videoDurations, setVideoDurations] = useState<Record<string, number>>({});
@@ -210,11 +265,53 @@ export default function RemixVideoPage() {
   const [scriptStyle, setScriptStyle] = useState('professional');
   const [voice, setVoice] = useState('');
   const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [customVoiceConsent, setCustomVoiceConsent] = useState(false);
+  const [isUploadingCustomVoice, setIsUploadingCustomVoice] = useState(false);
+  const [isStartingVoiceRecording, setIsStartingVoiceRecording] = useState(false);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [recordingElapsed, setRecordingElapsed] = useState(0);
+  const [pendingVoiceSample, setPendingVoiceSample] = useState<File | null>(null);
+  const [pendingVoiceName, setPendingVoiceName] = useState('');
+  const [pendingVoicePreviewURL, setPendingVoicePreviewURL] = useState('');
+  const [isPlayingRecordedVoice, setIsPlayingRecordedVoice] = useState(false);
+  const [isEditingCustomVoiceName, setIsEditingCustomVoiceName] = useState(false);
+  const [customVoiceNameDraft, setCustomVoiceNameDraft] = useState('');
+  const [isSavingCustomVoiceName, setIsSavingCustomVoiceName] = useState(false);
   const [speechRate, setSpeechRate] = useState(0.8);
   const [notice, setNotice] = useState('');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewRequestRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => {
+    shouldSaveVoiceRecordingRef.current = false;
+    if (voiceRecordingTimerRef.current !== null) {
+      window.clearInterval(voiceRecordingTimerRef.current);
+    }
+    const recorder = voiceRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      recorder.onerror = null;
+      recorder.stop();
+    }
+    voiceRecordingStreamRef.current?.getTracks().forEach(track => track.stop());
+  }, []);
+
+  useEffect(() => {
+    if (!pendingVoiceSample) {
+      setPendingVoicePreviewURL('');
+      setIsPlayingRecordedVoice(false);
+      return;
+    }
+
+    const previewURL = URL.createObjectURL(pendingVoiceSample);
+    setPendingVoicePreviewURL(previewURL);
+    return () => {
+      recordedVoiceAudioRef.current?.pause();
+      URL.revokeObjectURL(previewURL);
+    };
+  }, [pendingVoiceSample]);
 
   // Backend Task State
   const [currentTask, setCurrentTask] = useState<RemixTaskResponse | null>(null);
@@ -243,7 +340,9 @@ export default function RemixVideoPage() {
       .then(result => {
         if (!isActive || !Array.isArray(result.data)) return;
         setVoices(result.data);
-        setVoice(result.data[0]?.id ?? '');
+        const savedVoice = window.localStorage.getItem(SELECTED_TTS_VOICE_KEY);
+        const selectedVoice = result.data.find((option: VoiceOption) => option.id === savedVoice);
+        setVoice(selectedVoice?.id ?? result.data[0]?.id ?? '');
         if (result.data.length === 0) setNotice('Chưa có giọng đọc tiếng Việt miễn phí khả dụng.');
       })
       .catch(error => {
@@ -255,6 +354,10 @@ export default function RemixVideoPage() {
       previewAudioRef.current?.pause();
     };
   }, []);
+
+  useEffect(() => {
+    if (voice) window.localStorage.setItem(SELECTED_TTS_VOICE_KEY, voice);
+  }, [voice]);
 
   useEffect(() => {
     if (!activeTaskId) return;
@@ -373,6 +476,264 @@ export default function RemixVideoPage() {
     setNotice('');
   }
 
+  async function uploadCustomVoiceFile(file: File, displayName: string) {
+    if (!file) return false;
+    if (!customVoiceConsent) {
+      setNotice('Vui lòng xác nhận bạn sở hữu hoặc được phép sử dụng mẫu giọng này.');
+      return false;
+    }
+    if (!displayName.trim()) {
+      setNotice('Vui lòng đặt tên cho giọng đọc.');
+      return false;
+    }
+
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    if (!extension || !ACCEPTED_AUDIO_TYPES.includes(extension)) {
+      setNotice('Định dạng mẫu giọng không được hỗ trợ. Hãy chọn WAV, MP3, M4A, AAC, OGG hoặc FLAC.');
+      return false;
+    }
+    if (file.size > MAX_CUSTOM_VOICE_SIZE) {
+      setNotice('Mẫu giọng vượt quá giới hạn 25 MB.');
+      return false;
+    }
+
+    setIsUploadingCustomVoice(true);
+    setNotice('Đang lưu mẫu giọng trên máy...');
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('consent', 'true');
+      formData.append('name', displayName.trim());
+      const response = await apiFetch('/api/tts/voices/custom', {
+        method: 'POST',
+        body: formData,
+      });
+      if (!response.ok) {
+        throw new Error((await response.text()) || `HTTP ${response.status}`);
+      }
+      const result = await response.json();
+      const customVoice: VoiceOption | undefined = result.data;
+      if (!customVoice?.id?.startsWith('custom-')) {
+        throw new Error('Backend không trả về mã giọng tùy chỉnh hợp lệ.');
+      }
+      setVoices(current => [...current.filter(option => option.id !== customVoice.id), customVoice]);
+      setVoice(customVoice.id);
+      setNotice('Đã lưu mẫu giọng cục bộ. Hãy nghe thử trước khi tạo video.');
+      return true;
+    } catch (error) {
+      setNotice(`Không thể thêm mẫu giọng: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
+      return false;
+    } finally {
+      setIsUploadingCustomVoice(false);
+    }
+  }
+
+  async function usePendingVoiceSample() {
+    if (!pendingVoiceSample) return;
+    if (await uploadCustomVoiceFile(pendingVoiceSample, pendingVoiceName)) {
+      setPendingVoiceSample(null);
+      setPendingVoiceName('');
+    }
+  }
+
+  async function toggleRecordedVoicePlayback() {
+    const audio = recordedVoiceAudioRef.current;
+    if (!audio) return;
+    if (!audio.paused) {
+      audio.pause();
+      audio.currentTime = 0;
+      setIsPlayingRecordedVoice(false);
+      return;
+    }
+
+    audio.currentTime = 0;
+    try {
+      await audio.play();
+      setIsPlayingRecordedVoice(true);
+    } catch (error) {
+      setNotice(`Không thể phát lại bản thu: ${error instanceof Error ? error.message : 'Lỗi phát âm thanh'}`);
+    }
+  }
+
+  function handleCustomVoiceSelection(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    if (!customVoiceConsent) {
+      setNotice('Vui lòng xác nhận bạn sở hữu hoặc được phép sử dụng mẫu giọng này.');
+      return;
+    }
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    if (!extension || !ACCEPTED_AUDIO_TYPES.includes(extension)) {
+      setNotice('Định dạng mẫu giọng không được hỗ trợ. Hãy chọn WAV, MP3, M4A, AAC, OGG hoặc FLAC.');
+      return;
+    }
+    if (file.size > MAX_CUSTOM_VOICE_SIZE) {
+      setNotice('Mẫu giọng vượt quá giới hạn 25 MB.');
+      return;
+    }
+    setPendingVoiceSample(file);
+    setPendingVoiceName(file.name.replace(/\.[^.]+$/, '').slice(0, 60));
+    setNotice('Đã chọn file mẫu. Hãy nghe lại trước khi dùng làm giọng đọc.');
+  }
+
+  async function startVoiceRecording() {
+    if (isStartingVoiceRecording || isRecordingVoice || isUploadingCustomVoice) return;
+    if (!customVoiceConsent) {
+      setNotice('Vui lòng xác nhận bạn sở hữu hoặc được phép sử dụng mẫu giọng này.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setNotice('Trình duyệt này không hỗ trợ thu âm trực tiếp. Hãy tải lên tệp mẫu giọng.');
+      return;
+    }
+
+    setIsStartingVoiceRecording(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      voiceRecordingStreamRef.current = stream;
+      voiceRecordingChunksRef.current = [];
+      shouldSaveVoiceRecordingRef.current = true;
+
+      const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus']
+        .find(type => MediaRecorder.isTypeSupported(type));
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      voiceRecorderRef.current = recorder;
+      voiceRecordingStartRef.current = Date.now();
+      setRecordingElapsed(0);
+
+      recorder.ondataavailable = event => {
+        if (event.data.size > 0) voiceRecordingChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        const elapsed = (Date.now() - voiceRecordingStartRef.current) / 1000;
+        voiceRecordingStreamRef.current?.getTracks().forEach(track => track.stop());
+        voiceRecordingStreamRef.current = null;
+        voiceRecorderRef.current = null;
+        if (voiceRecordingTimerRef.current !== null) {
+          window.clearInterval(voiceRecordingTimerRef.current);
+          voiceRecordingTimerRef.current = null;
+        }
+        setIsRecordingVoice(false);
+
+        if (!shouldSaveVoiceRecordingRef.current) {
+          shouldSaveVoiceRecordingRef.current = false;
+          setNotice('Đã hủy bản thu âm.');
+          return;
+        }
+        shouldSaveVoiceRecordingRef.current = false;
+        if (elapsed < 3 || elapsed > 8) {
+          setNotice('Bản thu cần dài từ 3 đến 8 giây. Hãy thử thu lại.');
+          return;
+        }
+
+        const recording = new Blob(voiceRecordingChunksRef.current, { type: recorder.mimeType });
+        setIsUploadingCustomVoice(true);
+        setNotice('Đang xử lý bản thu âm...');
+        void convertRecordingToWav(recording)
+          .then(file => {
+            setPendingVoiceSample(file);
+            setPendingVoiceName('Giọng thu âm');
+            setNotice('Bản thu đã sẵn sàng. Hãy nghe lại trước khi dùng làm giọng đọc.');
+          })
+          .catch(error => {
+            setNotice(`Không thể xử lý bản thu âm: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
+          })
+          .finally(() => setIsUploadingCustomVoice(false));
+      };
+      recorder.onerror = () => {
+        shouldSaveVoiceRecordingRef.current = false;
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        if (recorder.state !== 'inactive') recorder.stop();
+        voiceRecordingStreamRef.current?.getTracks().forEach(track => track.stop());
+        voiceRecordingStreamRef.current = null;
+        voiceRecorderRef.current = null;
+        if (voiceRecordingTimerRef.current !== null) {
+          window.clearInterval(voiceRecordingTimerRef.current);
+          voiceRecordingTimerRef.current = null;
+        }
+        setIsRecordingVoice(false);
+        setNotice('Đã xảy ra lỗi khi thu âm. Hãy kiểm tra microphone rồi thử lại.');
+      };
+      recorder.start();
+      setIsRecordingVoice(true);
+      setNotice('Đang thu âm. Hãy nói tự nhiên; bản thu sẽ tự dừng sau 8 giây.');
+      voiceRecordingTimerRef.current = window.setInterval(() => {
+        const elapsed = (Date.now() - voiceRecordingStartRef.current) / 1000;
+        setRecordingElapsed(Math.min(elapsed, 8));
+        if (elapsed >= 7.5 && recorder.state === 'recording') recorder.stop();
+      }, 100);
+    } catch (error) {
+      voiceRecordingStreamRef.current?.getTracks().forEach(track => track.stop());
+      voiceRecordingStreamRef.current = null;
+      setNotice(`Không thể truy cập microphone: ${error instanceof Error ? error.message : 'Hãy kiểm tra quyền microphone.'}`);
+    } finally {
+      setIsStartingVoiceRecording(false);
+    }
+  }
+
+  function stopVoiceRecording(save: boolean) {
+    const recorder = voiceRecorderRef.current;
+    if (!recorder || recorder.state !== 'recording') return;
+    shouldSaveVoiceRecordingRef.current = save;
+    if (save && (Date.now() - voiceRecordingStartRef.current) / 1000 < 3) {
+      setNotice('Hãy thu ít nhất 3 giây trước khi lưu mẫu.');
+      return;
+    }
+    recorder.stop();
+  }
+
+  async function deleteCustomVoice(voiceID: string) {
+    try {
+      const response = await apiFetch(`/api/tts/voices/custom/${encodeURIComponent(voiceID)}`, {
+        method: 'DELETE',
+      });
+      if (!response.ok) {
+        throw new Error((await response.text()) || `HTTP ${response.status}`);
+      }
+      setVoices(current => current.filter(option => option.id !== voiceID));
+      setVoice(current => current === voiceID
+        ? voices.find(option => !option.id.startsWith('custom-'))?.id ?? ''
+        : current);
+      setNotice('Đã xóa mẫu giọng khỏi thiết bị.');
+    } catch (error) {
+      setNotice(`Không thể xóa mẫu giọng: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
+    }
+  }
+
+  async function saveCustomVoiceName() {
+    const name = customVoiceNameDraft.trim();
+    if (!voice.startsWith('custom-') || !name) {
+      setNotice('Vui lòng nhập tên cho giọng đọc.');
+      return;
+    }
+
+    setIsSavingCustomVoiceName(true);
+    try {
+      const response = await apiFetch(`/api/tts/voices/custom/${encodeURIComponent(voice)}/name`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      if (!response.ok) {
+        throw new Error((await response.text()) || `HTTP ${response.status}`);
+      }
+      const result = await response.json();
+      const updatedVoice: VoiceOption | undefined = result.data;
+      if (updatedVoice?.id !== voice || updatedVoice.name !== name) {
+        throw new Error('Backend không trả về tên giọng đã cập nhật hợp lệ.');
+      }
+      setVoices(current => current.map(option => option.id === voice ? updatedVoice : option));
+      setIsEditingCustomVoiceName(false);
+      setNotice('Đã cập nhật tên giọng đọc.');
+    } catch (error) {
+      setNotice(`Không thể cập nhật tên giọng: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
+    } finally {
+      setIsSavingCustomVoiceName(false);
+    }
+  }
+
   function handleDrop(event: React.DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setIsDragging(false);
@@ -394,6 +755,9 @@ export default function RemixVideoPage() {
     const controller = new AbortController();
     previewRequestRef.current = controller;
     setIsSpeaking(true);
+    setNotice(voice.startsWith('custom-')
+      ? 'Đang tạo bản nghe thử giọng của bạn; lần đầu có thể tải mô hình về máy.'
+      : 'Đang tạo bản nghe thử giọng đọc tiếng Việt.');
     try {
       const res = await apiFetch('/api/tts/preview', {
         method: 'POST',
@@ -698,7 +1062,7 @@ export default function RemixVideoPage() {
           </Field>
           <Field label="Giọng đọc">
             <div className="flex gap-2">
-              <select disabled={!replaceVoice || voices.length === 0} className={`${inputClassName} min-w-0 flex-1 disabled:cursor-not-allowed`} value={voice} onChange={event => setVoice(event.target.value)}>
+              <select disabled={!replaceVoice || voices.length === 0} className={`${inputClassName} min-w-0 flex-1 disabled:cursor-not-allowed`} value={voice} onChange={event => { setVoice(event.target.value); setIsEditingCustomVoiceName(false); }}>
                 {voices.length === 0 && <option value="">Chưa tải được giọng đọc tiếng Việt</option>}
                 {voices.map(option => (
                   <option key={option.id} value={option.id}>{option.name}{option.gender ? ` — ${option.gender}` : ''}</option>
@@ -708,6 +1072,198 @@ export default function RemixVideoPage() {
             </div>
             <span className="mt-1.5 block text-[11px] text-white/40">Chọn giọng đọc và bấm để nghe thử.</span>
           </Field>
+        </div>
+        {voice.startsWith('custom-') && (
+          <div className="mt-4 rounded-2xl border border-[#FFE600]/30 bg-[#0D0D1A]/50 p-4">
+            <p className="text-xs font-black uppercase tracking-wide text-[#FFE600]">Mẫu giọng gốc</p>
+            <p className="mt-1 text-[11px] text-white/50">Nghe file bạn đã tải lên hoặc thu âm để so sánh với giọng TTS ở trên.</p>
+            <audio
+              key={voice}
+              controls
+              preload="metadata"
+              src={`${API_BASE}/api/tts/voices/custom/${encodeURIComponent(voice)}/sample`}
+              onError={() => setNotice('Không thể phát file mẫu gốc của giọng này. Hãy thử chọn lại giọng hoặc tải lại mẫu.')}
+              className="mt-3 w-full"
+            />
+          </div>
+        )}
+        <div className="mt-5 rounded-2xl border border-[#00F5D4]/30 bg-[#0D0D1A]/50 p-4">
+          <p className="text-xs font-black uppercase tracking-wide text-[#00F5D4]">Dùng giọng của tôi</p>
+          <p className="mt-1 text-[11px] leading-relaxed text-white/50">
+            Thu âm trực tiếp dài 3–8 giây hoặc tải file mẫu dài 3–30 giây, ưu tiên giọng nói rõ và ít tạp âm. File tải lên sẽ được chuyển sang WAV mono trước khi xử lý.
+          </p>
+          <label className="mt-3 flex cursor-pointer items-start gap-2 text-[11px] leading-relaxed text-white/70">
+            <input
+              type="checkbox"
+              checked={customVoiceConsent}
+              disabled={!replaceVoice || isProcessing || isStartingVoiceRecording || isRecordingVoice || isUploadingCustomVoice || Boolean(pendingVoiceSample)}
+              onChange={event => setCustomVoiceConsent(event.target.checked)}
+              className="mt-0.5 size-4 shrink-0 accent-[#00F5D4] disabled:cursor-not-allowed"
+            />
+            <span>Tôi sở hữu giọng này hoặc đã được chủ giọng đồng ý sử dụng.</span>
+          </label>
+          <input
+            ref={customVoiceInputRef}
+            type="file"
+            accept={ACCEPTED_AUDIO_TYPES.map(type => `.${type}`).join(',')}
+            onChange={handleCustomVoiceSelection}
+            className="hidden"
+          />
+          <div className="mt-3 flex flex-wrap gap-2">
+            {!isRecordingVoice ? (
+              <button
+                type="button"
+                disabled={!replaceVoice || isProcessing || isStartingVoiceRecording || isUploadingCustomVoice || Boolean(pendingVoiceSample) || !customVoiceConsent}
+                onClick={() => void startVoiceRecording()}
+                className="rounded-full border border-[#FF6B35]/70 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-[#FF6B35] transition hover:bg-[#FF6B35] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {isStartingVoiceRecording ? 'Đang kết nối microphone...' : '● Thu âm bằng microphone'}
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={recordingElapsed < 3}
+                  onClick={() => stopVoiceRecording(true)}
+                  className="rounded-full border border-[#FF6B35]/70 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-[#FF6B35] transition hover:bg-[#FF6B35] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  ■ Dừng và lưu ({recordingElapsed.toFixed(1)}s)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stopVoiceRecording(false)}
+                  className="rounded-full border border-white/30 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-white/60 transition hover:border-white hover:text-white"
+                >
+                  Hủy thu âm
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              disabled={!replaceVoice || isProcessing || isUploadingCustomVoice || isStartingVoiceRecording || isRecordingVoice || Boolean(pendingVoiceSample) || !customVoiceConsent}
+              onClick={() => customVoiceInputRef.current?.click()}
+              className="rounded-full border border-[#00F5D4]/60 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-[#00F5D4] transition hover:bg-[#00F5D4] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {isUploadingCustomVoice ? 'Đang xử lý mẫu...' : '＋ Thêm mẫu giọng'}
+            </button>
+            {voice.startsWith('custom-') && (
+              <>
+                <button
+                  type="button"
+                  disabled={isProcessing || isUploadingCustomVoice || isRecordingVoice || Boolean(pendingVoiceSample) || isSavingCustomVoiceName}
+                  onClick={() => {
+                    setCustomVoiceNameDraft(voices.find(option => option.id === voice)?.name ?? '');
+                    setIsEditingCustomVoiceName(true);
+                  }}
+                  className="rounded-full border border-[#FFE600]/60 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-[#FFE600] transition hover:bg-[#FFE600] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Đổi tên
+                </button>
+                <button
+                  type="button"
+                  disabled={isProcessing || isUploadingCustomVoice || isRecordingVoice || Boolean(pendingVoiceSample) || isSavingCustomVoiceName}
+                  onClick={() => void deleteCustomVoice(voice)}
+                  className="rounded-full border border-[#FF6B35]/60 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-[#FF6B35] transition hover:bg-[#FF6B35] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Xóa mẫu đang chọn
+                </button>
+              </>
+            )}
+          </div>
+          {voice.startsWith('custom-') && isEditingCustomVoiceName && (
+            <div className="mt-3 rounded-xl border border-[#FFE600]/30 bg-[#080B14]/70 p-3">
+              <label className="block text-[11px] font-bold text-white/70">
+                Tên giọng mới
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={60}
+                  value={customVoiceNameDraft}
+                  onChange={event => setCustomVoiceNameDraft(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter') void saveCustomVoiceName();
+                    if (event.key === 'Escape') setIsEditingCustomVoiceName(false);
+                  }}
+                  className={`${inputClassName} mt-1 py-2 text-xs`}
+                />
+              </label>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={isSavingCustomVoiceName || !customVoiceNameDraft.trim()}
+                  onClick={() => void saveCustomVoiceName()}
+                  className="rounded-full border border-[#00F5D4]/70 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-[#00F5D4] transition hover:bg-[#00F5D4] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {isSavingCustomVoiceName ? 'Đang lưu...' : 'Lưu tên'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingCustomVoiceName}
+                  onClick={() => setIsEditingCustomVoiceName(false)}
+                  className="rounded-full border border-white/30 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-white/60 transition hover:border-white hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Hủy
+                </button>
+              </div>
+            </div>
+          )}
+          {isRecordingVoice && (
+            <p role="status" aria-live="polite" className="mt-2 text-[11px] font-bold text-[#FF6B35]">
+              ● Đang thu âm — tối đa 8 giây. Thu ít nhất 3 giây để lưu.
+            </p>
+          )}
+          {pendingVoiceSample && (
+            <div className="mt-3 rounded-xl border border-[#FFE600]/40 bg-[#080B14]/70 p-3">
+              <audio
+                ref={recordedVoiceAudioRef}
+                src={pendingVoicePreviewURL}
+                onEnded={() => setIsPlayingRecordedVoice(false)}
+                className="hidden"
+              />
+              <p className="break-all text-[11px] font-bold text-white/75">
+                Mẫu đã sẵn sàng: {pendingVoiceSample.name} — nghe lại trước khi sử dụng.
+              </p>
+              <label className="mt-3 block text-[11px] font-bold text-white/70">
+                Tên giọng đọc
+                <input
+                  type="text"
+                  required
+                  maxLength={60}
+                  value={pendingVoiceName}
+                  onChange={event => setPendingVoiceName(event.target.value)}
+                  placeholder="Ví dụ: Giọng quảng cáo của tôi"
+                  className={`${inputClassName} mt-1 py-2 text-xs`}
+                />
+              </label>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={!pendingVoicePreviewURL || isUploadingCustomVoice}
+                  onClick={() => void toggleRecordedVoicePlayback()}
+                  className="rounded-full border border-[#FFE600]/70 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-[#FFE600] transition hover:bg-[#FFE600] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {isPlayingRecordedVoice ? '■ Dừng nghe' : '▶ Nghe thử file'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isUploadingCustomVoice || !pendingVoiceName.trim()}
+                  onClick={() => void usePendingVoiceSample()}
+                  className="rounded-full border border-[#00F5D4]/70 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-[#00F5D4] transition hover:bg-[#00F5D4] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {isUploadingCustomVoice ? 'Đang lưu mẫu...' : 'Dùng file này'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isUploadingCustomVoice}
+                  onClick={() => { setPendingVoiceSample(null); setPendingVoiceName(''); }}
+                  className="rounded-full border border-white/30 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-white/60 transition hover:border-white hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Bỏ mẫu
+                </button>
+              </div>
+            </div>
+          )}
+          <p className="mt-2 text-[10px] text-white/35">Hỗ trợ WAV, MP3, M4A, AAC, OGG, FLAC — tối đa 25 MB. File tải lên cần dài từ 3 đến 30 giây.</p>
         </div>
         <p className="mt-3 text-[11px] font-bold text-[#FFE600]">
           Kịch bản được ước lượng độ dài theo video {duration} giây ở mức {speechRate.toFixed(1)}x; audio sẽ được căn lại sau khi tạo.

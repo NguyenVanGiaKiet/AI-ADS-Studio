@@ -144,6 +144,28 @@ func resolveOutputDir(executablePath string) string {
 	return filepath.Join("storage", "outputs")
 }
 
+func resolveModelsDir(executablePath, workingDir string) string {
+	if executablePath != "" {
+		executableDir := filepath.Dir(executablePath)
+		if isPackagedRoot(executableDir) {
+			return filepath.Join(executableDir, "models")
+		}
+	}
+	candidates := []string{
+		filepath.Join(workingDir, "models"),
+		filepath.Join(workingDir, "backend", "models"),
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return candidate
+		}
+	}
+	if workingDir == "" {
+		return "models"
+	}
+	return candidates[0]
+}
+
 func listenWithFallback(configuredAddr string, allowFallback bool) (net.Listener, string, error) {
 	listener, err := net.Listen("tcp", configuredAddr)
 	if err == nil || !allowFallback {
@@ -214,7 +236,12 @@ func main() {
 
 	// Initialize services
 	ffmpegSvc := service.NewFFmpegService(outputDir)
-	ttsSvc := service.NewTTSService(ttsDir)
+	modelsDir := resolveModelsDir(executablePath, workingDir)
+	legacyCustomVoicesDir := filepath.Join(filepath.Dir(outputDir), "voice_profiles")
+	if err := service.MigrateCustomVoiceProfiles(legacyCustomVoicesDir, modelsDir); err != nil {
+		log.Fatalf("Could not migrate custom voice profiles: %v", err)
+	}
+	ttsSvc := service.NewTTSServiceWithVoiceDir(ttsDir, modelsDir)
 	remixSvc := service.NewRemixService(uploadDir, outputDir, ffmpegSvc, ttsSvc)
 
 	// Initialize HTTP handlers
@@ -228,6 +255,10 @@ func main() {
 	mux.HandleFunc("POST /api/upload/background-music", h.UploadBackgroundMusic)
 	mux.HandleFunc("GET /api/uploads", h.GetUploads)
 	mux.HandleFunc("GET /api/tts/voices", h.GetVoices)
+	mux.HandleFunc("POST /api/tts/voices/custom", h.UploadCustomVoice)
+	mux.HandleFunc("GET /api/tts/voices/custom/{id}/sample", h.GetCustomVoiceSample)
+	mux.HandleFunc("PUT /api/tts/voices/custom/{id}/name", h.UpdateCustomVoiceName)
+	mux.HandleFunc("DELETE /api/tts/voices/custom/{id}", h.DeleteCustomVoice)
 	mux.HandleFunc("POST /api/tts/preview", h.PreviewTTS)
 	mux.HandleFunc("POST /api/remix/tasks", h.CreateRemixTask)
 	mux.HandleFunc("GET /api/remix/tasks/{id}/download", h.DownloadTaskOutputs)
@@ -250,6 +281,7 @@ func main() {
 				http.NotFound(w, r)
 				return
 			}
+
 			if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/storage/") {
 				http.NotFound(w, r)
 				return

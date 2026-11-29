@@ -87,6 +87,7 @@ try {
         throw "Required face detection script is missing: $faceDetectorScript"
     }
     Copy-Item $faceDetectorScript $stageScriptsDir -Force
+    Copy-Item (Join-Path $backendDir "scripts\generate_vieneu_speech.py") $stageScriptsDir -Force
     Copy-Item (Join-Path $frontendDir "public\ai-ads-studio.ico") $stageDir
 
     $pythonArchivePath = Join-Path $stageDir $pythonRuntimeArchive
@@ -157,7 +158,7 @@ import site
         if ($LASTEXITCODE -ne 0) {
             throw "Bundled ffprobe.exe failed standalone verification (exit code $LASTEXITCODE)."
         }
-        & (Join-Path $runtimeDir "python.exe") -c "import piper, cv2, onnxruntime"
+        & (Join-Path $runtimeDir "python.exe") -c "import piper, vieneu, cv2, onnxruntime"
         if ($LASTEXITCODE -ne 0) {
             throw "Bundled Python runtime failed standalone import verification."
         }

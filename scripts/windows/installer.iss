@@ -52,7 +52,12 @@ Filename: "{app}\Start.cmd"; WorkingDir: "{app}"; Description: "Start AI ADS Stu
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\web"
-Type: filesandordirs; Name: "{app}\models"
+Type: files; Name: "{app}\models\vi_VN-25hours_single-low.onnx"
+Type: files; Name: "{app}\models\vi_VN-25hours_single-low.onnx.json"
+Type: files; Name: "{app}\models\vi_VN-csa-voice-piper-v3-medium.onnx"
+Type: files; Name: "{app}\models\vi_VN-csa-voice-piper-v3-medium.onnx.json"
+Type: files; Name: "{app}\models\vi_VN-vais1000-medium.onnx"
+Type: files; Name: "{app}\models\vi_VN-vais1000-medium.onnx.json"
 Type: filesandordirs; Name: "{app}\scripts"
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\ffmpeg"

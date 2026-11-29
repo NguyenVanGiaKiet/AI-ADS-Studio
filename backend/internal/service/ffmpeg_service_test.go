@@ -246,6 +246,69 @@ func TestGenerateRemixVideoAddsBackgroundMusic(t *testing.T) {
 	}
 }
 
+func TestBackgroundMusicMixPreservesNarrationVolume(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
+
+	workDir := t.TempDir()
+	videoPath := filepath.Join(workDir, "video.mp4")
+	createColorClip(t, ffmpeg, videoPath, "red")
+	narrationPath := filepath.Join(workDir, "narration.wav")
+	if output, err := exec.Command(ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:a", "pcm_s16le", narrationPath).CombinedOutput(); err != nil {
+		t.Fatalf("create narration sample: %v: %s", err, output)
+	}
+	musicPath := filepath.Join(workDir, "music.wav")
+	if output, err := exec.Command(ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=880:duration=2", "-c:a", "pcm_s16le", musicPath).CombinedOutput(); err != nil {
+		t.Fatalf("create background music: %v: %s", err, output)
+	}
+
+	service := NewFFmpegService(filepath.Join(workDir, "outputs"))
+	createOutput := func(taskID, backgroundMusicPath string) string {
+		t.Helper()
+		_, outputPath, _, err := service.GenerateRemixVideo(
+			0, taskID, []string{videoPath}, 2, "square", "off", narrationPath,
+			remixModeStandard, SubtitleSettings{}, 0, backgroundMusicPath,
+		)
+		if err != nil {
+			t.Fatalf("GenerateRemixVideo(%q) error = %v", taskID, err)
+		}
+		return outputPath
+	}
+
+	voiceOnlyPath := createOutput("voiceonly012345", "")
+	mixedPath := createOutput("voicemusic012345", musicPath)
+	measureRMS := func(path string) float64 {
+		t.Helper()
+		pcm, err := exec.Command(ffmpeg,
+			"-hide_banner", "-loglevel", "error", "-i", path, "-map", "0:a:0",
+			"-f", "s16le", "-ac", "1", "-ar", "8000", "pipe:1",
+		).Output()
+		if err != nil {
+			t.Fatalf("decode audio from %q: %v", filepath.Base(path), err)
+		}
+		var sumSquares float64
+		sampleCount := 0
+		for offset := 0; offset+1 < len(pcm); offset += 2 {
+			sample := float64(int16(binary.LittleEndian.Uint16(pcm[offset : offset+2])))
+			sumSquares += sample * sample
+			sampleCount++
+		}
+		if sampleCount == 0 {
+			t.Fatalf("decoded audio from %q is empty", filepath.Base(path))
+		}
+		return math.Sqrt(sumSquares / float64(sampleCount))
+	}
+
+	voiceOnlyRMS := measureRMS(voiceOnlyPath)
+	mixedRMS := measureRMS(mixedPath)
+	ratio := mixedRMS / voiceOnlyRMS
+	if ratio < 0.9 || ratio > 1.2 {
+		t.Fatalf("narration RMS changed after adding background music: voice-only %.1f, mixed %.1f (ratio %.2f); want near original level", voiceOnlyRMS, mixedRMS, ratio)
+	}
+}
+
 func TestBuildKaraokeASSUsesSelectedPositionAndColors(t *testing.T) {
 	tests := []struct {
 		name          string

@@ -261,7 +261,7 @@ func (f *FFmpegService) runFFmpegRemix(
 		}
 		args = append(args, "-stream_loop", "-1", "-i", backgroundMusicPath)
 		filterParts = append(filterParts, fmt.Sprintf(
-			"[%d:a:0]atrim=duration=%.6f,asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.18[music];[aout][music]amix=inputs=2:duration=first:dropout_transition=2,alimiter=limit=0.95[amixed]",
+			"[%d:a:0]atrim=duration=%.6f,asetpts=PTS-STARTPTS,aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.18[music];[aout][music]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,alimiter=limit=0.95[amixed]",
 			musicIndex, montageDuration,
 		))
 		audioOutput = "[amixed]"

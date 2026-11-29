@@ -112,6 +112,37 @@ func TestResolveOutputDirUsesExecutableDirWhenPackaged(t *testing.T) {
 	}
 }
 
+func TestResolveModelsDirUsesBundledModelDirectory(t *testing.T) {
+	repositoryDir := t.TempDir()
+	backendDir := filepath.Join(repositoryDir, "backend")
+	backendModelsDir := filepath.Join(backendDir, "models")
+	if err := os.MkdirAll(backendModelsDir, 0755); err != nil {
+		t.Fatalf("create backend models directory: %v", err)
+	}
+
+	if got := resolveModelsDir("", backendDir); got != backendModelsDir {
+		t.Fatalf("resolveModelsDir(backend cwd) = %q, want %q", got, backendModelsDir)
+	}
+	if got := resolveModelsDir("", repositoryDir); got != backendModelsDir {
+		t.Fatalf("resolveModelsDir(repository cwd) = %q, want %q", got, backendModelsDir)
+	}
+
+	packagedRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(packagedRoot, "web"), 0755); err != nil {
+		t.Fatalf("create packaged web directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(packagedRoot, "web", "index.html"), []byte("app"), 0600); err != nil {
+		t.Fatalf("create packaged frontend entry point: %v", err)
+	}
+	packagedModelsDir := filepath.Join(packagedRoot, "models")
+	if err := os.MkdirAll(packagedModelsDir, 0755); err != nil {
+		t.Fatalf("create packaged models directory: %v", err)
+	}
+	if got := resolveModelsDir(filepath.Join(packagedRoot, "AI-ADS-Studio.exe"), repositoryDir); got != packagedModelsDir {
+		t.Fatalf("resolveModelsDir(packaged) = %q, want %q", got, packagedModelsDir)
+	}
+}
+
 func TestListenWithFallbackSwitchesAwayFromBusyPort(t *testing.T) {
 	occupied, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
