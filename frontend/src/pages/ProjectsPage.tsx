@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { Activity, ListTodo, Plus } from "lucide-react"
 
 import {
   ACCENTS,
@@ -44,7 +45,10 @@ export default function ProjectsPage({
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="mb-1 text-sm font-black uppercase tracking-widest text-[#FF6B35]">
-            ⚙️ Tiến trình xử lý
+            <span className="inline-flex items-center gap-2">
+              <Activity size={16} strokeWidth={1.8} aria-hidden="true" />
+              Tiến trình xử lý
+            </span>
           </div>
           <h1 className="font-['Be Vietnam Pro'] text-3xl font-black">
             <span className="gradient-text">Lịch sử tác vụ</span>
@@ -56,9 +60,10 @@ export default function ProjectsPage({
         <button
           type="button"
           onClick={onNavigateToCreate}
-          className="rounded-full border-4 border-[#FFE600] bg-gradient-to-r from-[#FF3AF2] to-[#7B2FFF] px-6 py-3 text-xs font-black uppercase tracking-widest text-white transition hover:scale-105"
+          className="inline-flex items-center gap-2 rounded-full border-4 border-[#FFE600] bg-gradient-to-r from-[#FF3AF2] to-[#7B2FFF] px-6 py-3 text-xs font-black uppercase tracking-widest text-white transition hover:scale-105"
         >
-          + Tạo tác vụ mới
+          <Plus size={14} strokeWidth={2} aria-hidden="true" />
+          Tạo tác vụ mới
         </button>
       </header>
 
@@ -80,7 +85,7 @@ export default function ProjectsPage({
         </div>
       ) : error ? null : tasks.length === 0 ? (
         <div className="rounded-3xl border-2 border-dashed border-[#7B2FFF]/50 bg-[#2D1B4E] p-10 text-center">
-          <div className="text-4xl" aria-hidden="true">🧩</div>
+          <ListTodo className="mx-auto text-[#C92327]" size={36} strokeWidth={1.6} aria-hidden="true" />
           <h2 className="mt-3 font-['Be Vietnam Pro'] text-lg font-black">Chưa có tác vụ remix</h2>
           <p className="mt-2 text-sm text-white/50">
             Tạo tác vụ đầu tiên từ video nguồn của bạn.

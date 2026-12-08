@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { ArrowRight, Film, ListTodo, Timer } from "lucide-react"
 
 import {
   ACCENTS,
@@ -54,24 +55,20 @@ export default function DashboardPage({
   const latestVideos = videos.slice(0, 4)
 
   return (
-    <div className="space-y-8 text-white">
+    <div className="space-y-6 text-white">
       <section
-        className="relative overflow-hidden rounded-3xl border-4 border-[#FF3AF2] bg-[#2D1B4E] p-8 md:p-10"
-        style={{ boxShadow: "12px 12px 0 #FFE600, 24px 24px 0 #FF3AF2" }}
+        className="dashboard-hero relative overflow-hidden rounded-3xl border border-l-4 border-[#C92327] bg-white p-6 md:p-7"
       >
         <div className="pointer-events-none absolute inset-0 pattern-mesh opacity-40" aria-hidden="true" />
         <div className="relative z-10 flex flex-col justify-between gap-6 md:flex-row md:items-center">
           <div>
-            <div className="mb-2 text-sm font-black uppercase tracking-widest text-[#00F5D4]">
-              <span className="inline-flex items-center gap-2">
-                <img src="/ai-ads-studio-logo.png" alt="" className="size-8 rounded-lg object-cover" />
-                AI ADS STUDIO
-              </span>
+            <div className="mb-3 text-xs font-bold uppercase tracking-widest text-[#C92327]">
+              Sáng tạo đơn giản hơn
             </div>
-            <h1 className="font-['Be Vietnam Pro'] text-3xl font-black leading-tight md:text-5xl">
-              Tạo video quảng cáo
+            <h1 className="font-['Be Vietnam Pro'] text-3xl font-black leading-tight text-slate-900">
+              Video bán hàng,
               <br />
-              <span className="gradient-text">từ video sản phẩm</span>
+              <span className="gradient-text">đậm chất thương hiệu.</span>
             </h1>
             <p className="mt-3 max-w-xl text-sm leading-relaxed text-white/70">
               Tải video nguồn, chọn cách dựng và tạo lời thoại tiếng Việt phù
@@ -81,9 +78,9 @@ export default function DashboardPage({
           <button
             type="button"
             onClick={() => onNavigate("create")}
-            className="shrink-0 rounded-full border-4 border-[#FFE600] bg-gradient-to-r from-[#FF3AF2] via-[#7B2FFF] to-[#00F5D4] px-7 py-4 text-sm font-black uppercase tracking-widest text-white transition hover:scale-105"
+            className="shrink-0 rounded-lg bg-[#C92327] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#aa1d21]"
           >
-            + Tạo video
+            Bắt đầu tạo video
           </button>
         </div>
       </section>
@@ -99,25 +96,25 @@ export default function DashboardPage({
         <h2 className="mb-4 font-['Be Vietnam Pro'] text-lg font-black uppercase tracking-wide">
           Tổng quan dữ liệu thực tế
         </h2>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="dashboard-stats grid grid-cols-1 gap-4 sm:grid-cols-3">
           {[
             {
               label: "Video đã tạo",
               value: loading ? "…" : error ? "—" : videos.length.toLocaleString("vi-VN"),
               note: "Tổng số video đầu ra",
-              icon: "🎞️",
+              icon: Film,
             },
             {
               label: "Tác vụ đang chạy",
               value: loading ? "…" : error ? "—" : activeTasks.toLocaleString("vi-VN"),
               note: "Đang chờ hoặc đang xử lý",
-              icon: "⚙️",
+              icon: ListTodo,
             },
             {
               label: "Tổng thời lượng",
               value: loading ? "…" : error ? "—" : `${totalDuration.toLocaleString("vi-VN")} giây`,
               note: "Cộng từ video đã xuất",
-              icon: "⏱️",
+              icon: Timer,
             },
           ].map((stat, index) => (
             <div
@@ -132,7 +129,7 @@ export default function DashboardPage({
                 <span className="text-xs font-black uppercase tracking-widest text-white/60">
                   {stat.label}
                 </span>
-                <span className="text-2xl" aria-hidden="true">{stat.icon}</span>
+                <stat.icon className="text-[#C92327]" size={20} strokeWidth={1.8} aria-hidden="true" />
               </div>
               <div className="mt-4 break-words font-['Be Vietnam Pro'] text-2xl font-black" style={{ color: ACCENTS[index] }}>
                 {stat.value}
@@ -151,9 +148,10 @@ export default function DashboardPage({
           <button
             type="button"
             onClick={() => onNavigate("videos")}
-            className="text-xs font-black uppercase tracking-widest text-[#00F5D4] hover:text-[#FFE600]"
+            className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-widest text-[#00F5D4] hover:text-[#FFE600]"
           >
-            Mở thư viện →
+            Mở thư viện
+            <ArrowRight size={14} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
         {error ? (

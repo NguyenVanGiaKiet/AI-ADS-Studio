@@ -1,3 +1,6 @@
+import { CircleCheck, CircleHelp, CircleX, Clock3, LoaderCircle } from "lucide-react"
+import type { LucideIcon } from "lucide-react"
+
 export const ACCENTS = [
   "#FF3AF2",
   "#00F5D4",
@@ -81,26 +84,30 @@ export function formatDate(value: string) {
 }
 
 export function StatusBadge({ status }: { status: string }) {
-  const map: Record<string, { bg: string; text: string; label: string }> = {
+  const map: Record<string, { bg: string; text: string; label: string; Icon: LucideIcon }> = {
     pending: {
       bg: "bg-[#7B2FFF]/20",
       text: "text-[#7B2FFF]",
-      label: "⏳ Đang chờ",
+      label: "Đang chờ",
+      Icon: Clock3,
     },
     processing: {
       bg: "bg-[#FF6B35]/20",
       text: "text-[#FF6B35]",
-      label: "⚡ Đang xử lý",
+      label: "Đang xử lý",
+      Icon: LoaderCircle,
     },
     completed: {
       bg: "bg-[#00F5D4]/20",
       text: "text-[#00F5D4]",
-      label: "✓ Hoàn tất",
+      label: "Hoàn tất",
+      Icon: CircleCheck,
     },
     failed: {
       bg: "bg-red-500/20",
       text: "text-red-300",
-      label: "✕ Thất bại",
+      label: "Thất bại",
+      Icon: CircleX,
     },
   }
 
@@ -108,12 +115,15 @@ export function StatusBadge({ status }: { status: string }) {
     bg: "bg-white/10",
     text: "text-white/60",
     label: status || "Không rõ",
+    Icon: CircleHelp,
   }
+  const Icon = s.Icon
 
   return (
     <span
-      className={`${s.bg} ${s.text} text-xs font-bold uppercase tracking-widest px-3 py-1 rounded-full border border-current`}
+      className={`${s.bg} ${s.text} inline-flex items-center gap-1.5 rounded-full border border-current px-3 py-1 text-xs font-bold uppercase tracking-widest`}
     >
+      <Icon size={13} strokeWidth={1.8} aria-hidden="true" />
       {s.label}
     </span>
   )

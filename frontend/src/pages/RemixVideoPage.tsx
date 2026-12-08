@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ACCENTS, API_BASE, apiFetch } from './shared';
+import type { CSSProperties } from 'react';
+import { Download, Film, HardDrive, Pause, Play, Plus, Square, Timer, Video, X } from 'lucide-react';
+import { API_BASE, apiFetch } from './shared';
 
 type DeduplicationLevel = 'off' | 'light' | 'medium' | 'strong';
 
 const ACTIVE_REMIX_TASK_KEY = 'ai-ads-studio:active-remix-task';
 const SELECTED_TTS_VOICE_KEY = 'ai-ads-studio:selected-tts-voice';
-const VOICE_PREVIEW_TEXT = 'AI ADS Studio là nền tảng AI giúp tự động hóa quy trình tạo video quảng cáo chuyên nghiệp từ hình ảnh và thông tin sản phẩm, nhanh chóng, dễ dàng và tiết kiệm chi phí.';
+const VOICE_PREVIEW_TEXT = 'AdsVideo là nền tảng AI giúp tự động hóa quy trình tạo video quảng cáo chuyên nghiệp từ hình ảnh và thông tin sản phẩm, nhanh chóng, dễ dàng và tiết kiệm chi phí.';
 const ACCEPTED_VIDEO_TYPES = ['mp4', 'mov', 'avi', 'mkv', 'webm'];
 const ACCEPTED_AUDIO_TYPES = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'];
 const MAX_CUSTOM_VOICE_SIZE = 25 * 1024 * 1024;
@@ -174,12 +176,12 @@ function SourceVideoRow({
   }, [file, onDurationChange]);
 
   return (
-    <div className="flex min-h-[78px] min-w-0 items-center gap-3 rounded-xl border border-[#142338] bg-[#080B14] px-3 py-2">
+    <div className="source-video-row flex min-h-[78px] min-w-0 items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
       <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-white/10 bg-[#111827]">
         {thumbnail ? (
           <img src={thumbnail} alt="" className="size-full object-contain" />
         ) : (
-          <span className="text-lg" aria-hidden="true">🎞️</span>
+          <Film className="text-white/60" size={18} strokeWidth={1.8} aria-hidden="true" />
         )}
       </div>
       <div className="min-w-0 flex-1">
@@ -199,7 +201,7 @@ function SourceVideoRow({
           onClick={onRemove}
           className="rounded px-1.5 py-1 text-sm font-bold text-white/35 hover:bg-[#FF3AF2]/15 hover:text-[#FF3AF2]"
         >
-          ×
+          <X size={14} strokeWidth={1.8} aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -207,35 +209,28 @@ function SourceVideoRow({
 }
 
 function StepTitle({ number, children }: { number: number; children: React.ReactNode }) {
-  const accent = ACCENTS[(number - 1) % ACCENTS.length];
-
   return (
     <div className="mb-5 flex items-center gap-3">
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl border-4 border-[#FFE600] text-sm font-black text-[#0D0D1A]" style={{ background: accent, boxShadow: `4px 4px 0 ${ACCENTS[number % ACCENTS.length]}` }}>
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#C92327] text-xs font-semibold text-white">
         {number}
       </span>
-      <h2 className="font-['Be Vietnam Pro'] text-sm font-black uppercase tracking-wide text-white text-shadow-sm sm:text-base">{children}</h2>
+      <h2 className="font-['Be Vietnam Pro'] text-sm font-semibold text-white sm:text-base">{children}</h2>
     </div>
   );
 }
 
-function Field({ label, hint, children, accent = ACCENTS[1] }: { label: string; hint?: string; children: React.ReactNode; accent?: string }) {
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="block min-w-0">
-      <span className="mb-2 block text-xs font-black uppercase tracking-widest" style={{ color: accent }}>{label}</span>
+      <span className="mb-2 block text-xs font-semibold text-white/75">{label}</span>
       {children}
       {hint && <span className="mt-1.5 block text-[11px] leading-relaxed text-white/40">{hint}</span>}
     </label>
   );
 }
 
-const inputClassName = 'w-full rounded-2xl border-4 border-[#7B2FFF]/70 bg-[#0D0D1A]/80 px-4 py-3 text-sm font-bold text-white outline-none transition placeholder:text-white/25 focus:border-[#00F5D4] focus:ring-4 focus:ring-[#00F5D4]/15';
-const panelClassNames = [
-  'rounded-3xl border-4 border-[#FF3AF2] bg-[#2D1B4E] p-5 shadow-[8px_8px_0_#FFE600] sm:p-6',
-  'rounded-3xl border-4 border-[#00F5D4] bg-[#2D1B4E] p-5 shadow-[8px_8px_0_#FF6B35] sm:p-6',
-  'rounded-3xl border-4 border-[#FFE600] bg-[#2D1B4E] p-5 shadow-[8px_8px_0_#FF3AF2] sm:p-6',
-  'rounded-3xl border-4 border-[#7B2FFF] bg-[#2D1B4E] p-5 shadow-[8px_8px_0_#00F5D4] sm:p-6',
-];
+const inputClassName = 'create-input w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#C92327] focus:ring-2 focus:ring-[#C92327]/15';
+const panelClassName = 'create-panel rounded-2xl border border-slate-200 bg-white p-5 sm:p-6';
 
 export default function RemixVideoPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -901,17 +896,20 @@ export default function RemixVideoPage() {
   }
 
   return (
-    <div className="space-y-8 pb-8 text-white">
+    <div className="create-video-page space-y-8 pb-8 text-white">
       <div>
-        <div className="mb-1 text-sm font-black uppercase tracking-widest text-[#00F5D4]">
-          🎬 Video Editor
+        <div className="mb-1 text-xs font-bold uppercase tracking-widest text-[#00F5D4]">
+          <span className="inline-flex items-center gap-2">
+            <Film size={16} strokeWidth={1.8} aria-hidden="true" />
+            Video Editor
+          </span>
         </div>
-        <h1 className="font-['Be Vietnam Pro'] text-3xl font-black text-shadow-lg md:text-4xl">
+        <h1 className="font-['Be Vietnam Pro'] text-3xl font-black leading-tight">
           Tạo <span className="gradient-text">video</span>
         </h1>
       </div>
 
-      <section className={panelClassNames[0]}>
+      <section className={panelClassName}>
         <StepTitle number={1}>Chọn video đầu vào</StepTitle>
         <input ref={fileInputRef} type="file" accept="video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm,.mp4,.mov,.avi,.mkv,.webm" multiple className="sr-only" onChange={handleFileSelection} />
         <div
@@ -922,10 +920,10 @@ export default function RemixVideoPage() {
           onDragOver={event => { event.preventDefault(); setIsDragging(true); }}
           onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setIsDragging(false); }}
           onDrop={handleDrop}
-          className={`flex min-h-36 cursor-pointer flex-col items-center justify-center rounded-2xl border-4 border-dashed px-4 py-6 text-center transition ${isDragging ? 'border-[#FFE600] bg-[#FFE600]/10' : 'border-[#00F5D4]/70 bg-[#0D0D1A]/70 hover:border-[#FF3AF2] hover:bg-[#00F5D4]/[0.06]'}`}
+          className={`create-dropzone flex min-h-36 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-6 text-center transition ${isDragging ? 'is-dragging border-[#C92327] bg-red-50' : 'border-slate-300 bg-slate-50 hover:border-[#C92327]'}`}
         >
-          <span className="mb-2 text-3xl" aria-hidden="true">📹</span>
-          <p className="text-sm font-bold text-white/70">Kéo thả video vào đây hoặc <span className="font-black text-[#00F5D4]">click để chọn file</span></p>
+          <Video className="mb-2 text-[#C92327]" size={30} strokeWidth={1.6} aria-hidden="true" />
+          <p className="text-sm font-medium text-white/70">Kéo thả video vào đây hoặc <span className="font-semibold text-[#C92327]">click để chọn file</span></p>
           <p className="mt-1 text-[11px] text-white/40">MP4, MOV, AVI, MKV, WEBM · cần tối thiểu 2 video</p>
         </div>
         {videos.length > 0 && (
@@ -948,13 +946,13 @@ export default function RemixVideoPage() {
             ))}
             </div>
             <div className="mt-2">
-            <button type="button" onClick={() => fileInputRef.current?.click()} className="text-xs font-black uppercase tracking-widest text-[#00F5D4] hover:text-[#FFE600]">+ Thêm video</button>
+            <button type="button" onClick={() => fileInputRef.current?.click()} className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-widest text-[#00F5D4] hover:text-[#FFE600]"><Plus size={14} strokeWidth={2} aria-hidden="true" />Thêm video</button>
             </div>
           </div>
         )}
       </section>
 
-      <section className={panelClassNames[1]}>
+      <section className={panelClassName}>
         <StepTitle number={2}>Cài đặt video</StepTitle>
         <div className="grid grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2 xl:grid-cols-4">
           <Field label="Số lượng video đầu ra" hint="Số video mới cần tạo (1-50)">
@@ -996,7 +994,7 @@ export default function RemixVideoPage() {
         </div>
 
         <div className="mt-6">
-          <p className="text-xs font-black uppercase tracking-widest text-[#FFE600]">Chống trùng trên nền tảng</p>
+          <p className="text-sm font-semibold text-white/80">Chống trùng trên nền tảng</p>
           <p className="mt-1 text-[11px] text-white/45">Mỗi video chỉnh khác nhau một chút để nền tảng khó coi hai video là một bản.</p>
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Mức độ chống trùng">
             {([
@@ -1004,8 +1002,18 @@ export default function RemixVideoPage() {
               ['light', 'Nhẹ'],
               ['medium', 'Vừa'],
               ['strong', 'Mạnh'],
-            ] as [DeduplicationLevel, string][]).map(([value, label], index) => (
-              <button key={value} type="button" aria-pressed={deduplication === value} onClick={() => setDeduplication(value)} className={`rounded-2xl border-4 px-3 py-2 text-xs font-black uppercase tracking-widest transition ${deduplication === value ? '' : 'border-[#7B2FFF]/50 bg-[#0D0D1A]/70 text-white/45 hover:border-white/40 hover:text-white'}`} style={deduplication === value ? { borderColor: ACCENTS[index % ACCENTS.length], background: `${ACCENTS[index % ACCENTS.length]}22`, color: ACCENTS[index % ACCENTS.length] } : undefined}>
+            ] as [DeduplicationLevel, string][]).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={deduplication === value}
+                onClick={() => setDeduplication(value)}
+                className={`rounded-lg border px-3 py-2 text-sm font-medium transition ${
+                  deduplication === value
+                    ? "border-[#C92327] bg-red-50 text-[#C92327]"
+                    : "border-slate-200 bg-white text-white/60 hover:bg-slate-50"
+                }`}
+              >
                 {label}
               </button>
             ))}
@@ -1016,12 +1024,12 @@ export default function RemixVideoPage() {
 
         <div className="mt-5 space-y-3 border-t-2 border-dashed border-[#7B2FFF]/50 pt-4">
           <label className="flex cursor-pointer items-start gap-2.5">
-            <input type="checkbox" checked={replaceVoice} onChange={event => { const enabled = event.target.checked; setReplaceVoice(enabled); if (!enabled) setFollowSubtitles(false); }} className="mt-0.5 size-4 accent-[#00F5D4]" />
-            <span><span className="block text-xs font-black uppercase tracking-wide text-white/75">Thay âm thanh video bằng giọng đọc quảng cáo</span><span className="mt-1 block text-[11px] leading-relaxed text-white/40">Tạo lời thoại tiếng Việt và ghép vào video với thời lượng phù hợp.</span></span>
+            <input type="checkbox" checked={replaceVoice} onChange={event => { const enabled = event.target.checked; setReplaceVoice(enabled); if (!enabled) setFollowSubtitles(false); }} className="mt-0.5 size-4 accent-[#C92327]" />
+            <span><span className="block text-sm font-medium text-white/80">Thay âm thanh video bằng giọng đọc quảng cáo</span><span className="mt-1 block text-[11px] leading-relaxed text-white/40">Tạo lời thoại tiếng Việt và ghép vào video với thời lượng phù hợp.</span></span>
           </label>
           <label className="flex cursor-pointer items-start gap-2.5">
-            <input type="checkbox" checked={followSubtitles} disabled={!replaceVoice} onChange={event => setFollowSubtitles(event.target.checked)} className="mt-0.5 size-4 accent-[#FF3AF2] disabled:cursor-not-allowed disabled:opacity-50" />
-            <span><span className="block text-xs font-black uppercase tracking-wide text-white/75">Phụ đề chạy theo lời giọng đọc</span><span className="mt-1 block text-[11px] leading-relaxed text-white/40">Ước lượng thời điểm từng tiếng từ kịch bản rồi tô sáng theo giọng đọc. Cần bật giọng đọc thay thế.</span></span>
+            <input type="checkbox" checked={followSubtitles} disabled={!replaceVoice} onChange={event => setFollowSubtitles(event.target.checked)} className="mt-0.5 size-4 accent-[#C92327] disabled:cursor-not-allowed disabled:opacity-50" />
+            <span><span className="block text-sm font-medium text-white/80">Phụ đề chạy theo lời giọng đọc</span><span className="mt-1 block text-[11px] leading-relaxed text-white/40">Ước lượng thời điểm từng tiếng từ kịch bản rồi tô sáng theo giọng đọc. Cần bật giọng đọc thay thế.</span></span>
           </label>
           {followSubtitles && replaceVoice && (
             <div className="grid gap-3 rounded-2xl border-2 border-[#FF3AF2]/40 bg-[#0D0D1A]/50 p-3 sm:grid-cols-2">
@@ -1042,10 +1050,10 @@ export default function RemixVideoPage() {
         </div>
       </section>
 
-      <section className={`${panelClassNames[2]} ${!replaceVoice ? 'opacity-60' : ''}`}>
+      <section className={`${panelClassName} ${!replaceVoice ? 'opacity-60' : ''}`}>
         <StepTitle number={3}>AI Voice - Giọng đọc quảng cáo</StepTitle>
         <div className="mb-5 rounded-2xl border-2 border-dashed border-[#00F5D4]/50 bg-[#0D0D1A]/60 px-4 py-3 text-xs leading-relaxed text-white/60">
-          <span className="font-black uppercase tracking-wide text-[#00F5D4]">Cách hoạt động:</span> Hệ thống tạo lời quảng cáo từ thông tin sản phẩm, đọc thành giọng tiếng Việt và căn chỉnh theo thời lượng video. <span className="font-bold text-[#FFE600]">Để trống nếu chỉ muốn cắt ghép video.</span>
+          <span className="font-semibold text-white/80">Cách hoạt động:</span> Hệ thống tạo lời quảng cáo từ thông tin sản phẩm, đọc thành giọng tiếng Việt và căn chỉnh theo thời lượng video. <span className="font-semibold text-white/80">Để trống nếu chỉ muốn cắt ghép video.</span>
         </div>
         {!replaceVoice && <p className="mb-4 text-xs font-bold text-[#FF6B35]">Đã tắt giọng đọc thay thế trong cài đặt video.</p>}
         <Field label="Mô tả sản phẩm (càng chi tiết càng tốt)" hint="Dùng thông tin bạn cung cấp để tạo lời quảng cáo phù hợp.">
@@ -1068,7 +1076,7 @@ export default function RemixVideoPage() {
                   <option key={option.id} value={option.id}>{option.name}{option.gender ? ` — ${option.gender}` : ''}</option>
                 ))}
               </select>
-              <button type="button" disabled={!replaceVoice} onClick={previewVoice} aria-pressed={isSpeaking} className="shrink-0 rounded-full border-2 border-[#FF6B35] bg-[#0D0D1A]/70 px-4 text-xs font-black uppercase tracking-wide text-[#FF6B35] transition hover:bg-[#FF6B35] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-50">{isSpeaking ? '■ Dừng' : '▶ Nghe thử'}</button>
+              <button type="button" disabled={!replaceVoice} onClick={previewVoice} aria-pressed={isSpeaking} className="inline-flex shrink-0 items-center gap-1.5 rounded-full border-2 border-[#FF6B35] bg-[#0D0D1A]/70 px-4 text-xs font-black uppercase tracking-wide text-[#FF6B35] transition hover:bg-[#FF6B35] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-50">{isSpeaking ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}{isSpeaking ? 'Dừng' : 'Nghe thử'}</button>
             </div>
             <span className="mt-1.5 block text-[11px] text-white/40">Chọn giọng đọc và bấm để nghe thử.</span>
           </Field>
@@ -1127,7 +1135,10 @@ export default function RemixVideoPage() {
                   onClick={() => stopVoiceRecording(true)}
                   className="rounded-full border border-[#FF6B35]/70 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-[#FF6B35] transition hover:bg-[#FF6B35] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  ■ Dừng và lưu ({recordingElapsed.toFixed(1)}s)
+                  <span className="inline-flex items-center gap-1.5">
+                    <Square size={12} aria-hidden="true" />
+                    Dừng và lưu ({recordingElapsed.toFixed(1)}s)
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1242,7 +1253,10 @@ export default function RemixVideoPage() {
                   onClick={() => void toggleRecordedVoicePlayback()}
                   className="rounded-full border border-[#FFE600]/70 px-4 py-2 text-[11px] font-black uppercase tracking-wide text-[#FFE600] transition hover:bg-[#FFE600] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  {isPlayingRecordedVoice ? '■ Dừng nghe' : '▶ Nghe thử file'}
+                  <span className="inline-flex items-center gap-1.5">
+                    {isPlayingRecordedVoice ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
+                    {isPlayingRecordedVoice ? 'Dừng nghe' : 'Nghe thử file'}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1270,12 +1284,23 @@ export default function RemixVideoPage() {
         </p>
         <div className="mt-5">
           <div className="mb-2 flex items-center justify-between text-xs font-black uppercase tracking-wide text-[#00F5D4]"><label htmlFor="speech-rate">Tốc độ đọc: {speechRate.toFixed(1)}x</label><span className="text-white/40">0.7x - 1.3x</span></div>
-          <input id="speech-rate" disabled={!replaceVoice} type="range" min={0.7} max={1.3} step={0.1} value={speechRate} onChange={event => setSpeechRate(Number(event.target.value))} className="h-2 w-full cursor-pointer accent-[#00F5D4] disabled:cursor-not-allowed" />
+          <input
+            id="speech-rate"
+            disabled={!replaceVoice}
+            type="range"
+            min={0.7}
+            max={1.3}
+            step={0.1}
+            value={speechRate}
+            onChange={event => setSpeechRate(Number(event.target.value))}
+            style={{ "--range-progress": `${((speechRate - 0.7) / 0.6) * 100}%` } as CSSProperties}
+            className="speech-rate-slider w-full cursor-pointer disabled:cursor-not-allowed"
+          />
           <div className="mt-1 flex justify-between text-[10px] text-white/40"><span>0.7 = chậm rãi</span><span>0.8 = khuyến nghị · 1.0 = tiêu chuẩn</span><span>1.3 = nhanh</span></div>
         </div>
       </section>
 
-      <section className={panelClassNames[1]}>
+      <section className={panelClassName}>
         <StepTitle number={4}>Nhạc nền</StepTitle>
         <p className="mb-4 text-xs leading-relaxed text-white/60">
           Thêm nhạc nền tùy chọn. Nhạc sẽ tự lặp theo thời lượng video và được trộn nhỏ cùng giọng đọc hoặc âm thanh gốc.
@@ -1315,13 +1340,14 @@ export default function RemixVideoPage() {
         <p className="mt-2 text-[11px] text-white/40">Hỗ trợ MP3, WAV, M4A, AAC, OGG, FLAC — tối đa 100 MB.</p>
       </section>
 
-      <section className={panelClassNames[3]}>
+      <section className={panelClassName}>
         <StepTitle number={5}>Xử lý</StepTitle>
         <div className="flex flex-wrap gap-2.5">
-          <button type="button" disabled={videos.length < 2 || isProcessing} onClick={startRemix} className="rounded-full border-4 border-[#FFE600] bg-gradient-to-r from-[#FF3AF2] via-[#7B2FFF] to-[#00F5D4] px-6 py-3 text-xs font-black uppercase tracking-widest text-white transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-40">
+          <button type="button" disabled={videos.length < 2 || isProcessing} onClick={startRemix} className="inline-flex items-center gap-2 rounded-full border-4 border-[#FFE600] bg-gradient-to-r from-[#FF3AF2] via-[#7B2FFF] to-[#00F5D4] px-6 py-3 text-xs font-black uppercase tracking-widest text-white transition hover:scale-105 disabled:cursor-not-allowed disabled:opacity-40">
+            <Play size={14} aria-hidden="true" />
             {isProcessing ? 'Đang xử lý video...' : 'Bắt đầu tạo video'}
           </button>
-          <button type="button" disabled={isProcessing} onClick={() => { setVideos([]); setProductDescription(''); setNotice(''); setCurrentTask(null); setOutputVideos([]); setOutputTaskId(null); }} className="rounded-full border-4 border-dashed border-[#00F5D4] bg-[#0D0D1A]/50 px-5 py-3 text-xs font-black uppercase tracking-widest text-[#00F5D4] transition hover:bg-[#00F5D4] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40">+ Tạo video mới</button>
+          <button type="button" disabled={isProcessing} onClick={() => { setVideos([]); setProductDescription(''); setNotice(''); setCurrentTask(null); setOutputVideos([]); setOutputTaskId(null); }} className="inline-flex items-center gap-2 rounded-full border-4 border-dashed border-[#00F5D4] bg-[#0D0D1A]/50 px-5 py-3 text-xs font-black uppercase tracking-widest text-[#00F5D4] transition hover:bg-[#00F5D4] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40"><Plus size={14} strokeWidth={2} aria-hidden="true" />Tạo video mới</button>
         </div>
 
         {/* Live Progress Indicator */}
@@ -1360,7 +1386,7 @@ export default function RemixVideoPage() {
           <div className="mt-6 border-t-2 border-dashed border-[#00F5D4]/40 pt-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-['Be Vietnam Pro'] text-base font-black uppercase text-[#FFE600]">🎉 Video đã tạo ({outputVideos.length})</h3>
+                <h3 className="inline-flex items-center gap-2 font-['Be Vietnam Pro'] text-base font-black uppercase text-[#FFE600]"><Film size={16} strokeWidth={1.8} aria-hidden="true" />Video đã tạo ({outputVideos.length})</h3>
                 <p className="mt-1 text-xs text-white/50">Xem trước, tải riêng từng video hoặc tải toàn bộ dưới dạng ZIP.</p>
               </div>
               {outputTaskId && (
@@ -1369,7 +1395,10 @@ export default function RemixVideoPage() {
                   download
                   className="rounded-full border-2 border-[#FFE600] bg-[#FFE600]/10 px-4 py-2 text-xs font-black uppercase tracking-widest text-[#FFE600] transition hover:bg-[#FFE600] hover:text-[#0D0D1A]"
                 >
-                  Tải tất cả (.zip) ⬇
+                  <span className="inline-flex items-center gap-1.5">
+                    <Download size={14} strokeWidth={1.8} aria-hidden="true" />
+                    Tải tất cả (.zip)
+                  </span>
                 </a>
               )}
             </div>
@@ -1392,8 +1421,14 @@ export default function RemixVideoPage() {
                       <span className="shrink-0 rounded-full border border-[#00F5D4]/60 bg-[#00F5D4]/10 px-2 py-1 text-[9px] font-black uppercase text-[#00F5D4]">Đã tạo</span>
                     </div>
                     <div className="mt-3 flex items-center justify-between text-[10px] font-bold text-white/50">
-                      <span>⏱ {video.duration}s</span>
-                      <span>💾 {formatFileSize(video.size)}</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Timer size={12} aria-hidden="true" />
+                        {video.duration}s
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <HardDrive size={12} aria-hidden="true" />
+                        {formatFileSize(video.size)}
+                      </span>
                     </div>
                     {video.script && (
                       <details className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-2">
@@ -1406,7 +1441,10 @@ export default function RemixVideoPage() {
                       download={video.filename}
                       className="mt-3 block rounded-xl border-2 border-[#00F5D4] bg-[#00F5D4]/10 px-3 py-2 text-center text-[10px] font-black uppercase tracking-widest text-[#00F5D4] transition hover:bg-[#00F5D4] hover:text-[#0D0D1A]"
                     >
-                      Tải video ⬇
+                      <span className="inline-flex items-center justify-center gap-1.5">
+                        <Download size={13} aria-hidden="true" />
+                        Tải video
+                      </span>
                     </a>
                   </div>
                 </article>

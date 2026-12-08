@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
+import { Activity, RotateCw } from "lucide-react"
 
 import { apiFetch, fetchApiData, VoiceOption } from "./shared"
 
@@ -57,7 +58,10 @@ export default function SettingsPage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="mb-1 text-sm font-black uppercase tracking-widest text-[#7B2FFF]">
-            ⚙️ Tình trạng dịch vụ
+            <span className="inline-flex items-center gap-2">
+              <Activity size={16} strokeWidth={1.8} aria-hidden="true" />
+              Tình trạng dịch vụ
+            </span>
           </div>
           <h1 className="font-['Be Vietnam Pro'] text-3xl font-black">
             Thiết lập <span className="gradient-text">hệ thống</span>
@@ -72,7 +76,10 @@ export default function SettingsPage() {
           disabled={loading}
           className="rounded-full border-2 border-[#00F5D4] px-5 py-2.5 text-xs font-black uppercase tracking-widest text-[#00F5D4] transition hover:bg-[#00F5D4] hover:text-[#0D0D1A] disabled:opacity-50"
         >
-          {loading ? "Đang kiểm tra…" : "↻ Kiểm tra lại"}
+          <span className="inline-flex items-center gap-2">
+            <RotateCw className={loading ? "animate-spin" : ""} size={14} strokeWidth={1.8} aria-hidden="true" />
+            {loading ? "Đang kiểm tra…" : "Kiểm tra lại"}
+          </span>
         </button>
       </header>
 
@@ -87,7 +94,7 @@ export default function SettingsPage() {
             </span>
           </div>
           <p className="mt-4 text-sm text-white/70">
-            {health?.service ?? "AI ADS Studio"}
+            {health?.service ?? "AdsVideo"}
           </p>
           <p className="mt-2 break-all text-xs text-white/40">
             Trạng thái kết nối dịch vụ

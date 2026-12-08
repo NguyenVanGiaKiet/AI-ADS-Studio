@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
+import { BarChart3, Clock3, Film, HardDrive, Settings } from "lucide-react"
 
 import {
   ACCENTS,
@@ -67,12 +68,21 @@ export default function AnalyticsPage() {
   const recentTasks = [...tasks].sort(
     (left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime(),
   )
+  const stats = [
+    { label: "Video đã tạo", value: loading ? "…" : error ? "—" : videos.length.toLocaleString("vi-VN"), Icon: Film },
+    { label: "Tổng thời lượng", value: loading ? "…" : error ? "—" : `${totalDuration.toLocaleString("vi-VN")} giây`, Icon: Clock3 },
+    { label: "Dung lượng đầu ra", value: loading ? "…" : error ? "—" : formatFileSize(totalSize), Icon: HardDrive },
+    { label: "Tác vụ hoàn tất / lỗi", value: loading ? "…" : error ? "—" : `${completedTasks} / ${failedTasks}`, Icon: Settings },
+  ]
 
   return (
     <div className="space-y-8 text-white">
       <header>
         <div className="mb-1 text-sm font-black uppercase tracking-widest text-[#FF6B35]">
-          📊 Thống kê cục bộ
+          <span className="inline-flex items-center gap-2">
+            <BarChart3 size={16} strokeWidth={1.8} aria-hidden="true" />
+            Thống kê cục bộ
+          </span>
         </div>
         <h1 className="font-['Be Vietnam Pro'] text-3xl font-black md:text-4xl">
           Số liệu <span className="gradient-text">video đã tạo</span>
@@ -90,19 +100,14 @@ export default function AnalyticsPage() {
       )}
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {[
-          ["Video đã tạo", loading ? "…" : error ? "—" : videos.length.toLocaleString("vi-VN"), "🎞️"],
-          ["Tổng thời lượng", loading ? "…" : error ? "—" : `${totalDuration.toLocaleString("vi-VN")} giây`, "⏱️"],
-          ["Dung lượng đầu ra", loading ? "…" : error ? "—" : formatFileSize(totalSize), "💾"],
-          ["Tác vụ hoàn tất / lỗi", loading ? "…" : error ? "—" : `${completedTasks} / ${failedTasks}`, "⚙️"],
-        ].map(([label, value, icon], index) => (
+        {stats.map(({ label, value, Icon }, index) => (
           <div
             key={label}
             className="rounded-3xl border-4 bg-[#2D1B4E] p-5"
             style={{ borderColor: ACCENTS[index], boxShadow: `5px 5px 0 ${ACCENTS[(index + 1) % ACCENTS.length]}` }}
           >
             <div className="flex justify-between text-xs font-black uppercase tracking-widest text-white/55">
-              {label}<span className="text-xl" aria-hidden="true">{icon}</span>
+              {label}<Icon size={20} strokeWidth={1.8} aria-hidden="true" />
             </div>
             <div className="mt-4 break-words font-['Be Vietnam Pro'] text-2xl font-black" style={{ color: ACCENTS[index] }}>
               {value}

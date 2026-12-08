@@ -1,4 +1,17 @@
 import { useEffect, useState } from 'react';
+import {
+  CalendarDays,
+  Clock3,
+  Download,
+  ExternalLink,
+  FileVideo,
+  Film,
+  HardDrive,
+  LoaderCircle,
+  Plus,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
 import { ACCENTS, API_BASE, apiFetch, fetchApiData, formatDate, formatFileSize, OutputVideo } from './shared';
 
 function getVideoDayKey(createdAt: string) {
@@ -110,14 +123,17 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
   });
 
   return (
-    <div className="space-y-8 text-white pb-8">
+    <div className="created-videos-page space-y-8 text-white pb-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="mb-1 text-sm font-black uppercase tracking-widest text-[#FFE600]">
-            🎥 Video Library
+          <div className="mb-1 text-xs font-bold uppercase tracking-widest text-[#FFE600]">
+            <span className="inline-flex items-center gap-2">
+              <Film size={16} strokeWidth={1.8} aria-hidden="true" />
+              Video Library
+            </span>
           </div>
-          <h1 className="font-['Be Vietnam Pro'] text-3xl font-black text-shadow-lg md:text-4xl">
-            Video <span className="gradient-text">Đã Tạo</span>
+          <h1 className="font-['Be Vietnam Pro'] text-3xl font-black leading-tight">
+            Video <span className="gradient-text">đã tạo</span>
           </h1>
         </div>
         <div className="flex gap-2">
@@ -128,9 +144,12 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
               disabled={filteredVideos.length === 0 || isDownloading || loading || Boolean(error)}
               className="rounded-full border-4 border-[#FFE600] bg-[#FFE600]/10 px-5 py-2.5 text-xs font-black uppercase tracking-widest text-[#FFE600] transition hover:bg-[#FFE600] hover:text-[#0D0D1A] disabled:cursor-not-allowed disabled:opacity-40"
             >
-              {isDownloading
-                ? 'Đang nén…'
-                : `⬇ Tải video đang lọc (${filteredVideos.length})`}
+              <span className="inline-flex items-center gap-2">
+                <Download size={14} strokeWidth={1.8} aria-hidden="true" />
+                {isDownloading
+                  ? 'Đang nén…'
+                  : `Tải video đang lọc (${filteredVideos.length})`}
+              </span>
             </button>
           )}
           <button
@@ -138,7 +157,10 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
             onClick={fetchVideos}
             className="rounded-full border-4 border-[#00F5D4] bg-[#0D0D1A]/80 px-5 py-2.5 text-xs font-black uppercase tracking-widest text-[#00F5D4] transition hover:bg-[#00F5D4] hover:text-[#0D0D1A]"
           >
-            🔄 Tải lại
+            <span className="inline-flex items-center gap-2">
+              <RefreshCw size={14} strokeWidth={1.8} aria-hidden="true" />
+              Tải lại
+            </span>
           </button>
           {onNavigateToCreate && (
             <button
@@ -146,7 +168,10 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
               onClick={onNavigateToCreate}
               className="rounded-full border-4 border-[#FFE600] bg-gradient-to-r from-[#FF3AF2] via-[#7B2FFF] to-[#00F5D4] px-6 py-2.5 text-xs font-black uppercase tracking-widest text-white transition hover:scale-105"
             >
-              + Tạo video mới
+              <span className="inline-flex items-center gap-2">
+                <Plus size={14} strokeWidth={2} aria-hidden="true" />
+                Tạo video mới
+              </span>
             </button>
           )}
         </div>
@@ -160,7 +185,7 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
       {/* Filter / Search Bar */}
       <div className="flex flex-col gap-3 rounded-2xl border-4 border-[#7B2FFF]/60 bg-[#2D1B4E] p-3 sm:flex-row sm:items-center">
         <label className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="text-xl">🔍</span>
+        <Search className="shrink-0 text-white/50" size={18} strokeWidth={1.8} aria-hidden="true" />
         <input
           type="text"
           value={searchTerm}
@@ -197,7 +222,7 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
       {/* Loading State */}
       {loading && (
         <div className="rounded-3xl border-4 border-dashed border-[#00F5D4]/40 bg-[#2D1B4E]/60 p-12 text-center">
-          <div className="mb-3 text-4xl animate-bounce">⏳</div>
+          <LoaderCircle className="mx-auto mb-3 animate-spin text-[#00F5D4]" size={32} strokeWidth={1.7} aria-hidden="true" />
           <p className="text-sm font-bold text-[#00F5D4]">Đang tải danh sách video đã tạo...</p>
         </div>
       )}
@@ -219,7 +244,7 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
       {/* Empty State */}
       {!loading && !error && videos.length === 0 && (
         <div className="rounded-3xl border-4 border-dashed border-[#FF3AF2]/50 bg-[#2D1B4E] p-12 text-center">
-          <div className="mb-4 text-5xl">🎬</div>
+          <Film className="mx-auto mb-4 text-[#C92327]" size={40} strokeWidth={1.6} aria-hidden="true" />
           <h2 className="font-['Be Vietnam Pro'] text-lg font-black text-white">Chưa có video nào được tạo</h2>
           <p className="mt-2 text-xs text-white/60">Hãy chuyển sang tab Tạo video để tải video nguồn và tạo bộ video quảng cáo đầu tiên!</p>
           {onNavigateToCreate && (
@@ -228,7 +253,10 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
               onClick={onNavigateToCreate}
               className="mt-6 rounded-full border-4 border-[#FFE600] bg-gradient-to-r from-[#FF3AF2] via-[#7B2FFF] to-[#00F5D4] px-8 py-3 text-xs font-black uppercase tracking-widest text-white transition hover:scale-105"
             >
-              + Tạo Video Ngay
+              <span className="inline-flex items-center gap-2">
+                <Plus size={14} strokeWidth={2} aria-hidden="true" />
+                Tạo Video Ngay
+              </span>
             </button>
           )}
         </div>
@@ -260,7 +288,10 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
             <section key={dayKey} className="space-y-4">
               <div className="flex items-center justify-between gap-3 border-b-2 border-dashed border-[#7B2FFF]/50 pb-3">
                 <h2 className="font-['Be Vietnam Pro'] text-sm font-black uppercase tracking-wide text-[#00F5D4]">
-                  📅 {getVideoDayLabel(dayKey)}
+                  <span className="inline-flex items-center gap-2">
+                    <CalendarDays size={15} strokeWidth={1.8} aria-hidden="true" />
+                    {getVideoDayLabel(dayKey)}
+                  </span>
                 </h2>
                 <span className="rounded-full border border-[#7B2FFF]/60 bg-[#2D1B4E] px-3 py-1 text-[11px] font-bold text-white/60">
                   {dayVideos.length} video
@@ -293,14 +324,26 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
                           {video.title || video.filename}
                         </h3>
                         <p className="mt-1 truncate text-xs font-bold text-white/60">
-                          📄 {video.filename}
+                          <span className="inline-flex min-w-0 items-center gap-1.5">
+                            <FileVideo className="shrink-0" size={13} strokeWidth={1.8} aria-hidden="true" />
+                            <span className="truncate">{video.filename}</span>
+                          </span>
                         </p>
                         <div className="mt-3 flex items-center justify-between text-[11px] font-bold text-white/50">
-                          <span>⏱ {video.duration}s</span>
-                          <span>💾 {formatFileSize(video.size)}</span>
+                          <span className="inline-flex items-center gap-1">
+                            <Clock3 size={12} strokeWidth={1.8} aria-hidden="true" />
+                            {video.duration}s
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <HardDrive size={12} strokeWidth={1.8} aria-hidden="true" />
+                            {formatFileSize(video.size)}
+                          </span>
                         </div>
                         <div className="mt-1 text-[10px] text-white/40">
-                          🕒 {formatDate(video.createdAt)}
+                          <span className="inline-flex items-center gap-1">
+                            <CalendarDays size={12} strokeWidth={1.8} aria-hidden="true" />
+                            {formatDate(video.createdAt)}
+                          </span>
                         </div>
                       </div>
                       <div className="mt-4 flex gap-2 border-t-2 border-dashed border-white/10 pt-3">
@@ -311,7 +354,10 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
                           download
                           className="flex-1 rounded-2xl border-2 border-[#00F5D4] bg-[#00F5D4]/10 py-2 text-center text-xs font-black uppercase tracking-widest text-[#00F5D4] transition hover:bg-[#00F5D4] hover:text-[#0D0D1A]"
                         >
-                          Tải về ⬇
+                          <span className="inline-flex items-center justify-center gap-1.5">
+                            <Download size={14} strokeWidth={1.8} aria-hidden="true" />
+                            Tải về
+                          </span>
                         </a>
                         <a
                           href={videoSrc}
@@ -319,7 +365,10 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
                           rel="noreferrer"
                           className="rounded-2xl border-2 border-white/20 bg-[#0D0D1A]/60 px-4 py-2 text-xs font-black uppercase tracking-widest text-white/70 hover:border-white hover:text-white"
                         >
-                          Xem ↗
+                          <span className="inline-flex items-center gap-1.5">
+                            Xem
+                            <ExternalLink size={13} strokeWidth={1.8} aria-hidden="true" />
+                          </span>
                         </a>
                       </div>
                     </div>
