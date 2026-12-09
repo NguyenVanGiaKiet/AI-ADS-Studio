@@ -42,6 +42,7 @@ type OutputVideo struct {
 	Size      int64     `json:"size"`
 	Script    string    `json:"script,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 // RemixTask represents an async remix job state.

@@ -118,9 +118,16 @@ export default function ProjectsPage({
                 <p className="mt-4 text-sm text-white/75">
                   {task.error || task.message || "Chưa có thông tin tiến trình."}
                 </p>
-                <div className="mt-4 h-2 overflow-hidden rounded-full bg-[#0D0D1A]">
+                <div
+                  className="task-progress-track mt-4 h-2 overflow-hidden rounded-full"
+                  role="progressbar"
+                  aria-label="Tiến trình xử lý"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.min(100, Math.max(0, task.progress))}
+                >
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#FF3AF2] to-[#00F5D4] transition-all"
+                    className="task-progress-fill h-full rounded-full transition-all"
                     style={{ width: `${Math.min(100, Math.max(0, task.progress))}%` }}
                   />
                 </div>

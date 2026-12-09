@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Download, Film, HardDrive, Pause, Play, Plus, Square, Timer, Video, X } from 'lucide-react';
+import { Coins, Download, Film, HardDrive, Pause, Play, Plus, Square, Timer, Video, X } from 'lucide-react';
 import { API_BASE, apiFetch } from './shared';
 
 type DeduplicationLevel = 'off' | 'light' | 'medium' | 'strong';
@@ -232,7 +232,17 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 const inputClassName = 'create-input w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-medium text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-[#C92327] focus:ring-2 focus:ring-[#C92327]/15';
 const panelClassName = 'create-panel rounded-2xl border border-slate-200 bg-white p-5 sm:p-6';
 
-export default function RemixVideoPage() {
+export default function RemixVideoPage({
+  accountId,
+  onNavigateToBilling,
+  onBalanceChange,
+}: {
+  accountId: string;
+  onNavigateToBilling?: () => void;
+  onBalanceChange?: (balance: { tokensAvailable: number }) => void;
+}) {
+  const activeTaskStorageKey = `${ACTIVE_REMIX_TASK_KEY}:${accountId}`;
+  const selectedVoiceStorageKey = `${SELECTED_TTS_VOICE_KEY}:${accountId}`;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backgroundMusicInputRef = useRef<HTMLInputElement>(null);
   const customVoiceInputRef = useRef<HTMLInputElement>(null);
@@ -274,9 +284,22 @@ export default function RemixVideoPage() {
   const [isSavingCustomVoiceName, setIsSavingCustomVoiceName] = useState(false);
   const [speechRate, setSpeechRate] = useState(0.8);
   const [notice, setNotice] = useState('');
+  const [insufficientTokens, setInsufficientTokens] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewRequestRef = useRef<AbortController | null>(null);
+  const refreshTokenBalance = useCallback(async () => {
+    try {
+      const response = await apiFetch('/api/billing/summary');
+      if (!response.ok) throw new Error(`Không thể tải số dư token (HTTP ${response.status})`);
+      const payload = await response.json() as { data?: { balance?: { tokensAvailable?: number } } };
+      const tokensAvailable = payload.data?.balance?.tokensAvailable;
+      if (typeof tokensAvailable !== 'number') throw new Error('Dữ liệu số dư token không hợp lệ.');
+      onBalanceChange?.({ tokensAvailable });
+    } catch (error) {
+      console.error('Could not refresh token balance after task completion:', error);
+    }
+  }, [onBalanceChange]);
 
   useEffect(() => () => {
     shouldSaveVoiceRecordingRef.current = false;
@@ -311,9 +334,30 @@ export default function RemixVideoPage() {
   // Backend Task State
   const [currentTask, setCurrentTask] = useState<RemixTaskResponse | null>(null);
   const [outputVideos, setOutputVideos] = useState<OutputVideo[]>([]);
+  const [selectedOutputVideo, setSelectedOutputVideo] = useState<OutputVideo | null>(null);
+  const previewCloseButtonRef = useRef<HTMLButtonElement>(null);
   const [outputTaskId, setOutputTaskId] = useState<string | null>(null);
-  const [activeTaskId, setActiveTaskId] = useState<string | null>(() => window.localStorage.getItem(ACTIVE_REMIX_TASK_KEY));
-  const [isProcessing, setIsProcessing] = useState(() => Boolean(window.localStorage.getItem(ACTIVE_REMIX_TASK_KEY)));
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(() => window.localStorage.getItem(activeTaskStorageKey));
+  const [isProcessing, setIsProcessing] = useState(() => Boolean(window.localStorage.getItem(activeTaskStorageKey)));
+
+  useEffect(() => {
+    if (!selectedOutputVideo) return;
+
+    const previousFocus = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedOutputVideo(null);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    previewCloseButtonRef.current?.focus();
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [selectedOutputVideo]);
+
   const handleDurationChange = useCallback((key: string, videoDuration: number) => {
     setVideoDurations(current => current[key] === videoDuration
       ? current
@@ -335,7 +379,7 @@ export default function RemixVideoPage() {
       .then(result => {
         if (!isActive || !Array.isArray(result.data)) return;
         setVoices(result.data);
-        const savedVoice = window.localStorage.getItem(SELECTED_TTS_VOICE_KEY);
+        const savedVoice = window.localStorage.getItem(selectedVoiceStorageKey);
         const selectedVoice = result.data.find((option: VoiceOption) => option.id === savedVoice);
         setVoice(selectedVoice?.id ?? result.data[0]?.id ?? '');
         if (result.data.length === 0) setNotice('Chưa có giọng đọc tiếng Việt miễn phí khả dụng.');
@@ -348,11 +392,11 @@ export default function RemixVideoPage() {
       previewRequestRef.current?.abort();
       previewAudioRef.current?.pause();
     };
-  }, []);
+  }, [selectedVoiceStorageKey]);
 
   useEffect(() => {
-    if (voice) window.localStorage.setItem(SELECTED_TTS_VOICE_KEY, voice);
-  }, [voice]);
+    if (voice) window.localStorage.setItem(selectedVoiceStorageKey, voice);
+  }, [selectedVoiceStorageKey, voice]);
 
   useEffect(() => {
     if (!activeTaskId) return;
@@ -361,7 +405,7 @@ export default function RemixVideoPage() {
     let timeoutId: number | undefined;
 
     const stopTracking = () => {
-      window.localStorage.removeItem(ACTIVE_REMIX_TASK_KEY);
+      window.localStorage.removeItem(activeTaskStorageKey);
       setActiveTaskId(null);
       setIsProcessing(false);
     };
@@ -384,7 +428,10 @@ export default function RemixVideoPage() {
           } else if (isActive) {
             setNotice('Không tìm thấy tiến trình đang chạy trên backend. Hãy kiểm tra thư viện video đã tạo.');
           }
-          if (isActive) stopTracking();
+          if (isActive) {
+            stopTracking();
+            void refreshTokenBalance();
+          }
           return;
         }
         if (!response.ok) throw new Error(`Không đọc được tiến trình (HTTP ${response.status})`);
@@ -400,10 +447,12 @@ export default function RemixVideoPage() {
           setOutputVideos(task.outputVideos ?? []);
           setOutputTaskId(task.id);
           stopTracking();
+          void refreshTokenBalance();
           return;
         }
         if (task.status === 'failed') {
           stopTracking();
+          void refreshTokenBalance();
           return;
         }
       } catch (error) {
@@ -420,7 +469,7 @@ export default function RemixVideoPage() {
       isActive = false;
       if (timeoutId !== undefined) window.clearTimeout(timeoutId);
     };
-  }, [activeTaskId]);
+  }, [activeTaskId, activeTaskStorageKey, refreshTokenBalance]);
 
   function addVideos(incomingFiles: FileList | File[]) {
     const incoming = Array.from(incomingFiles);
@@ -774,6 +823,7 @@ export default function RemixVideoPage() {
       if (!result.data?.audioUrl) throw new Error('Backend không trả về audio preview.');
       previewAudioRef.current?.pause();
       const audio = new Audio();
+      audio.crossOrigin = 'use-credentials';
       audio.src = `${API_BASE}${result.data.audioUrl}`;
       previewAudioRef.current = audio;
       audio.onended = () => {
@@ -817,6 +867,7 @@ export default function RemixVideoPage() {
     }
 
     setIsProcessing(true);
+    setInsufficientTokens(false);
     setNotice('Đang kết nối dịch vụ và tải lên video nguồn...');
     setCurrentTask(null);
     setOutputVideos([]);
@@ -879,13 +930,19 @@ export default function RemixVideoPage() {
       });
 
       if (!taskRes.ok) {
-        throw new Error('Không thể tạo tiến trình xử lý video');
+        if (taskRes.status === 402) {
+          setIsProcessing(false);
+          setInsufficientTokens(true);
+          setNotice(`Số token khả dụng không đủ. Mỗi video cần 1 token; bạn cần ít nhất ${outputCount} token để tạo ${outputCount} video. Hãy mua thêm token để tiếp tục.`);
+          return;
+        }
+        throw new Error((await taskRes.text()) || `Không thể tạo tiến trình xử lý video (HTTP ${taskRes.status})`);
       }
 
       const taskJson = await taskRes.json();
       const task: RemixTaskResponse | undefined = taskJson.data;
       if (!task?.id) throw new Error('Backend không trả về mã tiến trình remix.');
-      window.localStorage.setItem(ACTIVE_REMIX_TASK_KEY, task.id);
+      window.localStorage.setItem(activeTaskStorageKey, task.id);
       setCurrentTask(task);
       setActiveTaskId(task.id);
 
@@ -1088,6 +1145,7 @@ export default function RemixVideoPage() {
             <audio
               key={voice}
               controls
+              crossOrigin="use-credentials"
               preload="metadata"
               src={`${API_BASE}/api/tts/voices/custom/${encodeURIComponent(voice)}/sample`}
               onError={() => setNotice('Không thể phát file mẫu gốc của giọng này. Hãy thử chọn lại giọng hoặc tải lại mẫu.')}
@@ -1357,8 +1415,18 @@ export default function RemixVideoPage() {
               <span>Tiến trình xử lý: {currentTask.progress}%</span>
               <span>Trạng thái: {currentTask.status}</span>
             </div>
-            <div className="mt-2 h-3 w-full overflow-hidden rounded-full bg-white/10">
-              <div className="h-full bg-gradient-to-r from-[#FF3AF2] via-[#FFE600] to-[#00F5D4] transition-all duration-300" style={{ width: `${currentTask.progress}%` }} />
+            <div
+              className="task-progress-track mt-2 h-3 w-full overflow-hidden rounded-full"
+              role="progressbar"
+              aria-label="Tiến trình xử lý"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.min(100, Math.max(0, currentTask.progress))}
+            >
+              <div
+                className="task-progress-fill h-full rounded-full transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.max(0, currentTask.progress))}%` }}
+              />
             </div>
             <p className="mt-2 text-xs text-white/70">{currentTask.message}</p>
             {(currentTask.scripts?.length || currentTask.script) && (
@@ -1378,7 +1446,26 @@ export default function RemixVideoPage() {
         )}
 
         {notice && !currentTask && (
-          <p role="status" className="mt-4 rounded-2xl border-2 border-dashed border-[#00F5D4]/60 bg-[#00F5D4]/10 px-4 py-3 text-xs font-bold leading-relaxed text-[#00F5D4]">{notice}</p>
+          <div
+            role={insufficientTokens ? 'alert' : 'status'}
+            className={`mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-bold leading-relaxed ${
+              insufficientTokens
+                ? 'border-[#FF6B35]/60 bg-[#FF6B35]/10 text-[#FFB08E]'
+                : 'border-[#00F5D4]/60 bg-[#00F5D4]/10 text-[#00F5D4]'
+            }`}
+          >
+            <p className="min-w-0 flex-1">{notice}</p>
+            {insufficientTokens && onNavigateToBilling && (
+              <button
+                type="button"
+                onClick={onNavigateToBilling}
+                className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-[#C92327] px-3.5 py-2.5 text-xs font-bold text-white transition hover:bg-[#a91d21]"
+              >
+                <Coins size={15} aria-hidden="true" />
+                Mua thêm token
+              </button>
+            )}
+          </div>
         )}
 
         {/* Generated Output Videos */}
@@ -1405,13 +1492,29 @@ export default function RemixVideoPage() {
             <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {outputVideos.map((video, idx) => (
                 <article key={video.id} className="overflow-hidden rounded-2xl border-2 border-[#FF3AF2]/60 bg-[#0D0D1A]/90">
-                  <video
-                    src={`${API_BASE}${video.url}`}
-                    controls
-                    preload="metadata"
-                    className="aspect-[9/16] max-h-[420px] w-full bg-black object-contain"
-                    aria-label={`Xem trước ${video.title || video.filename}`}
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedOutputVideo(video)}
+                    aria-label={`Xem video ${video.title || video.filename}`}
+                    className="video-thumbnail relative block aspect-video w-full overflow-hidden bg-black text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C92327]"
+                  >
+                    <video
+                      src={`${API_BASE}${video.url}`}
+                      crossOrigin="use-credentials"
+                      muted
+                      playsInline
+                      preload="metadata"
+                      className="video-thumbnail-media size-full object-cover"
+                    />
+                    <span className="video-thumbnail-overlay pointer-events-none absolute inset-0 flex items-center justify-center">
+                      <span className="video-thumbnail-play flex size-11 items-center justify-center rounded-full bg-white/90 text-[#C92327] shadow-lg">
+                        <Play size={19} fill="currentColor" aria-hidden="true" />
+                      </span>
+                    </span>
+                    <span className="video-duration-badge absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      {video.duration}s
+                    </span>
+                  </button>
                   <div className="p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -1450,6 +1553,51 @@ export default function RemixVideoPage() {
                 </article>
               ))}
             </div>
+          </div>
+        )}
+
+        {selectedOutputVideo && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+            onMouseDown={event => {
+              if (event.target === event.currentTarget) setSelectedOutputVideo(null);
+            }}
+          >
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="create-video-preview-title"
+              className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#2D1B4E] text-white shadow-2xl"
+            >
+              <header className="flex items-center justify-between gap-4 border-b border-white/10 px-4 py-3 sm:px-5">
+                <div className="min-w-0">
+                  <h2 id="create-video-preview-title" className="truncate font-['Be Vietnam Pro'] text-sm font-bold sm:text-base">
+                    {selectedOutputVideo.title || selectedOutputVideo.filename}
+                  </h2>
+                  <p className="mt-0.5 truncate text-xs text-white/50">{selectedOutputVideo.filename}</p>
+                </div>
+                <button
+                  ref={previewCloseButtonRef}
+                  type="button"
+                  onClick={() => setSelectedOutputVideo(null)}
+                  aria-label="Đóng cửa sổ xem video"
+                  className="flex size-9 shrink-0 items-center justify-center rounded-full border border-white/15 text-white/70 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </header>
+              <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/30 p-3 sm:p-5">
+                <video
+                  key={selectedOutputVideo.id}
+                  src={`${API_BASE}${selectedOutputVideo.url}`}
+                  crossOrigin="use-credentials"
+                  controls
+                  autoPlay
+                  playsInline
+                  className="h-auto max-h-[76vh] max-w-full rounded-lg bg-black"
+                />
+              </div>
+            </section>
           </div>
         )}
       </section>

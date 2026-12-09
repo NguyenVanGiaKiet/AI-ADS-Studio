@@ -39,6 +39,7 @@ var vietnameseCSASpeakers = []string{"Ngọc Lan", "Minh Anh", "Quang Huy", "Thu
 type TTSService struct {
 	AudioDir           string
 	CustomVoicesDir    string
+	ModelsDir          string
 	GroqAPIKey         string
 	GroqModel          string
 	PiperPython        string
@@ -55,6 +56,10 @@ func NewTTSService(audioDir string) *TTSService {
 }
 
 func NewTTSServiceWithVoiceDir(audioDir, customVoicesDir string) *TTSService {
+	return NewTTSServiceWithDirectories(audioDir, customVoicesDir, filepath.Dir(findBundledVoiceModel()))
+}
+
+func NewTTSServiceWithDirectories(audioDir, customVoicesDir, modelsDir string) *TTSService {
 	groqModel := os.Getenv("GROQ_MODEL")
 	if groqModel == "" {
 		groqModel = "qwen/qwen3.8-27b"
@@ -62,11 +67,12 @@ func NewTTSServiceWithVoiceDir(audioDir, customVoicesDir string) *TTSService {
 	piperPython := resolvePythonExecutable("PIPER_PYTHON")
 	voiceModelPath := strings.TrimSpace(os.Getenv("PIPER_MODEL_PATH"))
 	if voiceModelPath == "" {
-		voiceModelPath = findBundledVoiceModel()
+		voiceModelPath = filepath.Join(modelsDir, vietnameseVoiceModel)
 	}
 	service := &TTSService{
 		AudioDir:        audioDir,
 		CustomVoicesDir: customVoicesDir,
+		ModelsDir:       modelsDir,
 		GroqAPIKey:      os.Getenv("GROQ_API_KEY"),
 		GroqModel:       groqModel,
 		PiperPython:     piperPython,
@@ -143,7 +149,10 @@ func (s *TTSService) GetVoices() ([]model.VoiceOption, error) {
 		return nil, fmt.Errorf("không thể kiểm tra model giọng Piper mặc định %q: %w", primaryModelPath, err)
 	}
 
-	modelsDir := filepath.Dir(findBundledVoiceModel())
+	modelsDir := s.ModelsDir
+	if modelsDir == "" {
+		modelsDir = filepath.Dir(findBundledVoiceModel())
+	}
 	hoursModelPath := filepath.Join(modelsDir, vietnamese25HoursModel)
 	if _, err := os.Stat(hoursModelPath); err == nil {
 		voices = append(voices, model.VoiceOption{

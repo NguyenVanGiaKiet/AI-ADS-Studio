@@ -116,8 +116,8 @@ export default function AnalyticsPage() {
         ))}
       </section>
 
-      <section className="rounded-3xl border-4 border-[#FF3AF2] bg-[#2D1B4E] p-6">
-        <h2 className="font-['Be Vietnam Pro'] text-sm font-black uppercase tracking-wide text-[#FF3AF2]">
+      <section className="analytics-chart-panel rounded-2xl p-6">
+        <h2 className="analytics-chart-heading font-['Be Vietnam Pro'] text-sm font-black uppercase tracking-wide">
           Video đầu ra trong 7 ngày gần nhất
         </h2>
         {loading ? (
@@ -125,19 +125,22 @@ export default function AnalyticsPage() {
         ) : error ? (
           <p className="mt-6 text-sm text-white/50">Không thể lập biểu đồ khi chưa tải được dữ liệu.</p>
         ) : (
-          <div className="mt-6 flex h-48 items-end gap-2">
-            {dailyCounts.map((day, index) => (
+          <div
+            className="analytics-chart-bars mt-6 flex h-48 items-end gap-2 rounded-lg"
+            role="group"
+            aria-label="Biểu đồ video đầu ra trong 7 ngày gần nhất"
+          >
+            {dailyCounts.map((day) => (
               <div key={day.date.toISOString()} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2">
-                <span className="text-xs font-bold text-white/65">{day.count}</span>
+                <span className="analytics-chart-value text-xs font-bold">{day.count}</span>
                 <div
-                  className="w-full rounded-t-lg transition-all"
+                  className="analytics-chart-bar w-full rounded-t-lg transition-all"
                   style={{
                     height: `${Math.max(day.count > 0 ? 8 : 0, (day.count / maxDailyCount) * 70)}%`,
-                    background: ACCENTS[index % ACCENTS.length],
                   }}
                   title={`${day.count} video`}
                 />
-                <span className="text-[10px] text-white/45">
+                <span className="analytics-chart-label text-[10px]">
                   {day.date.toLocaleDateString("vi-VN", { weekday: "short" })}
                 </span>
               </div>

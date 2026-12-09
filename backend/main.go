@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -12,7 +15,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
+	"ai-ads-studio/backend/internal/auth"
+	"ai-ads-studio/backend/internal/billing"
 	"ai-ads-studio/backend/internal/handler"
 	"ai-ads-studio/backend/internal/service"
 	"github.com/joho/godotenv"
@@ -23,6 +29,7 @@ func corsMiddleware(next http.Handler, allowedOrigins map[string]bool) http.Hand
 		origin := r.Header.Get("Origin")
 		if allowedOrigins[origin] {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Add("Vary", "Origin")
 		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
@@ -166,6 +173,30 @@ func resolveModelsDir(executablePath, workingDir string) string {
 	return candidates[0]
 }
 
+func developmentRefillSettings(appEnv, email, tokenCount string) (string, int, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	tokenCount = strings.TrimSpace(tokenCount)
+	if email == "" && tokenCount == "" {
+		return "", 0, nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(appEnv), "development") {
+		return "", 0, fmt.Errorf("development token refill requires APP_ENV=development")
+	}
+	if email == "" {
+		return "", 0, fmt.Errorf("DEV_FREE_TOKEN_EMAIL is required when development token refill is enabled")
+	}
+
+	tokens := 10
+	if tokenCount != "" {
+		parsedTokens, err := strconv.Atoi(tokenCount)
+		if err != nil || parsedTokens < 1 {
+			return "", 0, fmt.Errorf("DEV_FREE_TOKENS must be a positive integer")
+		}
+		tokens = parsedTokens
+	}
+	return email, tokens, nil
+}
+
 func listenWithFallback(configuredAddr string, allowFallback bool) (net.Listener, string, error) {
 	listener, err := net.Listen("tcp", configuredAddr)
 	if err == nil || !allowFallback {
@@ -226,31 +257,87 @@ func main() {
 		log.Fatalf("Could not locate frontend files: %v", err)
 	}
 	outputDir := resolveOutputDir(executablePath)
-	temporaryDir, err := os.MkdirTemp("", "ai-ads-studio-")
+	dataDir := strings.TrimSpace(os.Getenv("DATA_DIR"))
+	if dataDir == "" {
+		dataDir = filepath.Dir(outputDir)
+	}
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		log.Fatalf("Could not create persistent data directory: %v", err)
+	}
+	databasePath := strings.TrimSpace(os.Getenv("SQLITE_PATH"))
+	if databasePath == "" {
+		databasePath = filepath.Join(dataDir, "accounts.sqlite")
+	}
+	accountStore, err := auth.NewStore(databasePath)
 	if err != nil {
-		log.Fatalf("Could not create temporary storage: %v", err)
+		log.Fatalf("Could not initialize account storage: %v", err)
 	}
-	defer os.RemoveAll(temporaryDir)
-	uploadDir := filepath.Join(temporaryDir, "uploads")
-	ttsDir := filepath.Join(temporaryDir, "tts")
+	defer accountStore.Close()
+	billingStore, err := billing.NewStore(databasePath)
+	if err != nil {
+		log.Fatalf("Could not initialize billing storage: %v", err)
+	}
+	defer billingStore.Close()
+	devTokenEmail, devTokenAmount, err := developmentRefillSettings(
+		os.Getenv("APP_ENV"),
+		os.Getenv("DEV_FREE_TOKEN_EMAIL"),
+		os.Getenv("DEV_FREE_TOKENS"),
+	)
+	if err != nil {
+		log.Fatalf("Could not configure development token grant: %v", err)
+	}
+	payOSGateway, err := billing.NewGatewayFromEnv()
+	if err != nil {
+		log.Fatalf("Could not initialize PayOS: %v", err)
+	}
 
-	// Initialize services
-	ffmpegSvc := service.NewFFmpegService(outputDir)
 	modelsDir := resolveModelsDir(executablePath, workingDir)
-	legacyCustomVoicesDir := filepath.Join(filepath.Dir(outputDir), "voice_profiles")
-	if err := service.MigrateCustomVoiceProfiles(legacyCustomVoicesDir, modelsDir); err != nil {
-		log.Fatalf("Could not migrate custom voice profiles: %v", err)
+	tenantRegistry, err := service.NewTenantRegistry(dataDir, modelsDir)
+	if err != nil {
+		log.Fatalf("Could not initialize account data storage: %v", err)
 	}
-	ttsSvc := service.NewTTSServiceWithVoiceDir(ttsDir, modelsDir)
-	remixSvc := service.NewRemixService(uploadDir, outputDir, ffmpegSvc, ttsSvc)
 
 	// Initialize HTTP handlers
-	h := handler.NewHandler(remixSvc, ttsSvc)
+	h := handler.NewHandler(nil, nil)
+	h.BillingStore = billingStore
+	h.PayOSGateway = payOSGateway
+	h.DevTokenRefillEmail = devTokenEmail
+	h.DevTokenRefillAmount = devTokenAmount
 
 	mux := http.NewServeMux()
+	registrationLimiter := auth.NewRegistrationLimiter()
 
 	// API routes
 	mux.HandleFunc("GET /api/health", h.HealthCheck)
+	mux.HandleFunc("POST /api/auth/register", func(w http.ResponseWriter, r *http.Request) {
+		remoteAddress, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			remoteAddress = r.RemoteAddr
+		}
+		if allowed, retryAfter := registrationLimiter.Allow(remoteAddress); !allowed {
+			retrySeconds := int((retryAfter + time.Second - 1) / time.Second)
+			if retrySeconds < 1 {
+				retrySeconds = 1
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(retrySeconds))
+			http.Error(w, "Bạn đã gửi quá nhiều yêu cầu đăng ký. Vui lòng thử lại sau.", http.StatusTooManyRequests)
+			return
+		}
+		accountStore.RegisterWithProvisioner(w, r, func(ctx context.Context, tx *sql.Tx, user auth.User) error {
+			return billing.GrantSignupFreeTokens(ctx, tx, user.ID)
+		})
+	})
+	mux.HandleFunc("POST /api/auth/login", accountStore.Login)
+	mux.HandleFunc("GET /api/auth/me", accountStore.Me)
+	mux.HandleFunc("PUT /api/auth/profile", accountStore.UpdateProfile)
+	mux.HandleFunc("POST /api/auth/logout", accountStore.Logout)
+	mux.HandleFunc("GET /api/billing/summary", h.BillingSummary)
+	mux.HandleFunc("GET /api/billing/transactions", h.BillingTransactions)
+	mux.HandleFunc("POST /api/billing/checkout", h.CreateVideoPackageCheckout)
+	mux.HandleFunc("POST /api/billing/storage/checkout", h.CreateStorageCheckout)
+	mux.HandleFunc("GET /api/billing/orders/{orderCode}", h.GetBillingOrder)
+	mux.HandleFunc("POST /api/billing/orders/{orderCode}/refresh", h.RefreshBillingOrder)
+	mux.HandleFunc("POST /api/billing/payos/webhook", h.PayOSWebhook)
 	mux.HandleFunc("POST /api/upload", h.UploadVideo)
 	mux.HandleFunc("POST /api/upload/background-music", h.UploadBackgroundMusic)
 	mux.HandleFunc("GET /api/uploads", h.GetUploads)
@@ -269,10 +356,9 @@ func main() {
 	mux.HandleFunc("POST /api/videos/download", h.DownloadSelectedOutputs)
 	mux.HandleFunc("GET /api/videos", h.GetOutputs)
 
-	// Keep transient media outside persistent storage while preserving the API URLs.
-	mux.Handle("GET /storage/uploads/", http.StripPrefix("/storage/uploads/", http.FileServer(http.Dir(uploadDir))))
-	mux.Handle("GET /storage/outputs/", http.StripPrefix("/storage/outputs/", http.FileServer(http.Dir(outputDir))))
-	mux.Handle("GET /storage/tts/", http.StripPrefix("/storage/tts/", http.FileServer(http.Dir(ttsDir))))
+	mux.HandleFunc("GET /storage/uploads/{filename}", h.ServeUpload)
+	mux.HandleFunc("GET /storage/outputs/{filename}", h.ServeOutput)
+	mux.HandleFunc("GET /storage/tts/{filename}", h.ServeTTSAudio)
 	if webDir != "" {
 		log.Printf("Serving frontend files from %q", webDir)
 		staticFiles := http.FileServer(http.Dir(webDir))
@@ -335,11 +421,114 @@ func main() {
 		allowedOrigins["http://localhost:"+actualPort] = true
 		allowedOrigins["http://127.0.0.1:"+actualPort] = true
 		allowedOrigins["http://localhost:5173"] = true
+		allowedOrigins["http://127.0.0.1:5173"] = true
+		allowedOrigins["http://localhost:8443"] = true
+		allowedOrigins["http://127.0.0.1:8443"] = true
 	}
-	handlerWithCORS := corsMiddleware(mux, allowedOrigins)
+	authenticatedMux := accountMiddleware(mux, accountStore, tenantRegistry)
+	handlerWithCORS := corsMiddleware(authenticatedMux, allowedOrigins)
+
+	go func() {
+		runVideoRetentionCleanup(billingStore, tenantRegistry)
+		ticker := time.NewTicker(10 * time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			runVideoRetentionCleanup(billingStore, tenantRegistry)
+		}
+	}()
 
 	log.Printf("🚀 AI ADS Studio server listening on %s (%s)\n", boundAddress, serverURL)
 	if err := http.Serve(listener, handlerWithCORS); err != nil {
 		log.Printf("Server stopped with error: %v", err)
+	}
+}
+
+func requiresAccount(r *http.Request) bool {
+	if r.Method == http.MethodOptions {
+		return false
+	}
+	if strings.HasPrefix(r.URL.Path, "/storage/") {
+		return true
+	}
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		return false
+	}
+	if r.URL.Path == "/api/health" ||
+		(r.URL.Path == "/api/auth/register" && r.Method == http.MethodPost) ||
+		(r.URL.Path == "/api/auth/login" && r.Method == http.MethodPost) ||
+		(r.URL.Path == "/api/billing/payos/webhook" && r.Method == http.MethodPost) {
+		return false
+	}
+	return true
+}
+
+func accountMiddleware(next http.Handler, accountStore *auth.Store, tenantRegistry *service.TenantRegistry) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !requiresAccount(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		user, err := accountStore.Authenticate(r)
+		if err != nil {
+			if !errors.Is(err, http.ErrNoCookie) {
+				log.Printf("Could not authenticate request: %v", err)
+				http.Error(w, "Không thể xác thực phiên đăng nhập.", http.StatusInternalServerError)
+				return
+			}
+			http.Error(w, "Vui lòng đăng nhập để tiếp tục.", http.StatusUnauthorized)
+			return
+		}
+		tenant, err := tenantRegistry.ForUser(user.ID)
+		if err != nil {
+			log.Printf("Could not initialize account workspace: %v", err)
+			http.Error(w, "Không thể mở không gian tài khoản.", http.StatusInternalServerError)
+			return
+		}
+		ctx := auth.WithUser(r.Context(), user)
+		ctx = handler.WithTenantServices(ctx, tenant)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func runVideoRetentionCleanup(store *billing.Store, tenantRegistry *service.TenantRegistry) {
+	ctx := context.Background()
+	userIDs, err := tenantRegistry.UserIDs()
+	if err != nil {
+		log.Printf("[Billing] Could not list account workspaces for retention cleanup: %v", err)
+		return
+	}
+	now := time.Now()
+	for _, userID := range userIDs {
+		tenant, err := tenantRegistry.ForUser(userID)
+		if err != nil {
+			log.Printf("[Billing] Could not open account %s for retention cleanup: %v", userID, err)
+			continue
+		}
+		for _, output := range tenant.Remix.GetOutputs() {
+			if _, _, err := store.EnsureVideoRetention(ctx, userID, output, now); err != nil {
+				log.Printf("[Billing] Could not initialize retention for video %s: %v", output.ID, err)
+			}
+		}
+	}
+
+	expiredVideos, err := store.ExpiredVideos(ctx, now)
+	if err != nil {
+		log.Printf("[Billing] Could not list expired videos: %v", err)
+		return
+	}
+	for _, expired := range expiredVideos {
+		tenant, err := tenantRegistry.ForUser(expired.UserID)
+		if err != nil {
+			log.Printf("[Billing] Could not open account %s to delete expired video: %v", expired.UserID, err)
+			continue
+		}
+		if err := tenant.Remix.DeleteOutput(expired.VideoID); err != nil {
+			log.Printf("[Billing] Could not delete expired video %s: %v", expired.VideoID, err)
+			continue
+		}
+		if err := store.MarkVideoDeleted(ctx, expired.UserID, expired.VideoID); err != nil {
+			log.Printf("[Billing] Could not mark expired video %s deleted: %v", expired.VideoID, err)
+		}
 	}
 }

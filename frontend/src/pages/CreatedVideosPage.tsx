@@ -1,18 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CalendarDays,
   Clock3,
   Download,
-  ExternalLink,
   FileVideo,
   Film,
   HardDrive,
   LoaderCircle,
+  Play,
   Plus,
   RefreshCw,
   Search,
+  X,
 } from 'lucide-react';
-import { ACCENTS, API_BASE, apiFetch, fetchApiData, formatDate, formatFileSize, OutputVideo } from './shared';
+import { API_BASE, apiFetch, fetchApiData, formatDate, formatFileSize, OutputVideo } from './shared';
 
 function getVideoDayKey(createdAt: string) {
   const date = new Date(createdAt);
@@ -39,7 +40,13 @@ function getVideoDayLabel(dayKey: string) {
   });
 }
 
-export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateToCreate?: () => void }) {
+export default function CreatedVideosPage({
+  onNavigateToCreate,
+  onRenewStorage,
+}: {
+  onNavigateToCreate?: () => void
+  onRenewStorage?: (videoId: string) => void
+}) {
   const [videos, setVideos] = useState<OutputVideo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -47,6 +54,8 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
   const [selectedDay, setSelectedDay] = useState('all');
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState('');
+  const [selectedVideo, setSelectedVideo] = useState<OutputVideo | null>(null);
+  const modalCloseButtonRef = useRef<HTMLButtonElement>(null);
 
   async function fetchVideos() {
     setLoading(true);
@@ -64,6 +73,24 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
   useEffect(() => {
     fetchVideos();
   }, []);
+
+  useEffect(() => {
+    if (!selectedVideo) return;
+
+    const previousFocus = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedVideo(null);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    modalCloseButtonRef.current?.focus();
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [selectedVideo]);
 
   async function downloadFilteredVideos() {
     if (filteredVideos.length === 0 || isDownloading) return;
@@ -298,29 +325,39 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
                 </span>
               </div>
               <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {dayVideos.map((video, index) => {
-                  const accent = ACCENTS[index % ACCENTS.length];
+                {dayVideos.map((video) => {
                   const videoSrc = `${API_BASE}${video.url}`;
 
                   return (
                     <div
                       key={video.id}
-                      className="group relative flex flex-col justify-between overflow-hidden rounded-3xl border-4 bg-[#2D1B4E] p-4 transition-all duration-300 hover:scale-[1.02]"
-                      style={{
-                        borderColor: accent,
-                        boxShadow: `6px 6px 0 ${ACCENTS[(index + 1) % ACCENTS.length]}`,
-                      }}
+                      className="relative flex flex-col justify-between overflow-hidden rounded-2xl border border-white/10 bg-[#2D1B4E] p-3 shadow-sm transition-shadow duration-200 hover:shadow-lg"
                     >
                       <div>
-                        <div className="relative mb-3 overflow-hidden rounded-2xl border-2 border-[#0D0D1A] bg-[#0D0D1A]">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedVideo(video)}
+                          aria-label={`Xem video ${video.title || video.filename}`}
+                          className="video-thumbnail relative mb-3 block aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-[#0D0D1A] text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C92327]"
+                        >
                           <video
                             src={videoSrc}
-                            controls
+                            crossOrigin="use-credentials"
+                            muted
+                            playsInline
                             preload="metadata"
-                            className="aspect-[9/16] w-full object-contain"
+                            className="video-thumbnail-media size-full object-cover"
                           />
-                        </div>
-                        <h3 className="font-['Be Vietnam Pro'] text-sm font-black text-white group-hover:text-[#00F5D4]">
+                          <span className="video-thumbnail-overlay pointer-events-none absolute inset-0 flex items-center justify-center">
+                            <span className="video-thumbnail-play flex size-11 items-center justify-center rounded-full bg-white/90 text-[#C92327] shadow-lg">
+                              <Play size={19} fill="currentColor" aria-hidden="true" />
+                            </span>
+                          </span>
+                          <span className="video-duration-badge absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            {video.duration}s
+                          </span>
+                        </button>
+                        <h3 className="font-['Be Vietnam Pro'] text-sm font-black text-white">
                           {video.title || video.filename}
                         </h3>
                         <p className="mt-1 truncate text-xs font-bold text-white/60">
@@ -345,31 +382,46 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
                             {formatDate(video.createdAt)}
                           </span>
                         </div>
+                        {video.expiresAt && (
+                          <div className="mt-1 text-[10px] text-white/40">
+                            Lưu đến {formatDate(video.expiresAt)}
+                          </div>
+                        )}
                       </div>
-                      <div className="mt-4 flex gap-2 border-t-2 border-dashed border-white/10 pt-3">
+                      <div className="mt-4 flex gap-2 border-t border-white/10 pt-3">
                         <a
                           href={videoSrc}
                           target="_blank"
                           rel="noreferrer"
                           download
-                          className="flex-1 rounded-2xl border-2 border-[#00F5D4] bg-[#00F5D4]/10 py-2 text-center text-xs font-black uppercase tracking-widest text-[#00F5D4] transition hover:bg-[#00F5D4] hover:text-[#0D0D1A]"
+                          className="flex-1 rounded-lg border border-[#00F5D4] bg-[#00F5D4]/10 py-2 text-center text-xs font-bold text-[#00F5D4] transition hover:bg-[#00F5D4] hover:text-[#0D0D1A]"
                         >
                           <span className="inline-flex items-center justify-center gap-1.5">
                             <Download size={14} strokeWidth={1.8} aria-hidden="true" />
                             Tải về
                           </span>
                         </a>
-                        <a
-                          href={videoSrc}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="rounded-2xl border-2 border-white/20 bg-[#0D0D1A]/60 px-4 py-2 text-xs font-black uppercase tracking-widest text-white/70 hover:border-white hover:text-white"
+                        <button
+                          type="button"
+                          onClick={() => setSelectedVideo(video)}
+                          className="rounded-lg border border-white/15 bg-[#0D0D1A]/60 px-4 py-2 text-xs font-bold text-white/70 transition hover:border-white/40 hover:text-white"
                         >
                           <span className="inline-flex items-center gap-1.5">
+                            <Play size={13} strokeWidth={1.8} aria-hidden="true" />
                             Xem
-                            <ExternalLink size={13} strokeWidth={1.8} aria-hidden="true" />
                           </span>
-                        </a>
+                        </button>
+                        {onRenewStorage && (
+                          <button
+                            type="button"
+                            onClick={() => onRenewStorage(video.id)}
+                            className="rounded-lg border border-[#FF3AF2] bg-[#FF3AF2]/10 px-3 py-2 text-xs font-bold text-[#FF3AF2] transition hover:bg-[#FF3AF2] hover:text-[#0D0D1A]"
+                            aria-label={`Gia hạn lưu trữ video ${video.title || video.filename}`}
+                            title="Gia hạn thêm 30 ngày"
+                          >
+                            <HardDrive size={14} strokeWidth={1.8} aria-hidden="true" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -377,6 +429,51 @@ export default function CreatedVideosPage({ onNavigateToCreate }: { onNavigateTo
               </div>
             </section>
           ))}
+        </div>
+      )}
+
+      {selectedVideo && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onMouseDown={event => {
+            if (event.target === event.currentTarget) setSelectedVideo(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="video-preview-title"
+            className="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#2D1B4E] text-white shadow-2xl"
+          >
+            <header className="flex items-center justify-between gap-4 border-b border-white/10 px-4 py-3 sm:px-5">
+              <div className="min-w-0">
+                <h2 id="video-preview-title" className="truncate font-['Be Vietnam Pro'] text-sm font-bold sm:text-base">
+                  {selectedVideo.title || selectedVideo.filename}
+                </h2>
+                <p className="mt-0.5 truncate text-xs text-white/50">{selectedVideo.filename}</p>
+              </div>
+              <button
+                ref={modalCloseButtonRef}
+                type="button"
+                onClick={() => setSelectedVideo(null)}
+                aria-label="Đóng cửa sổ xem video"
+                className="flex size-9 shrink-0 items-center justify-center rounded-full border border-white/15 text-white/70 transition hover:bg-white/10 hover:text-white"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </header>
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/30 p-3 sm:p-5">
+              <video
+                key={selectedVideo.id}
+                src={`${API_BASE}${selectedVideo.url}`}
+                crossOrigin="use-credentials"
+                controls
+                autoPlay
+                playsInline
+                className="h-auto max-h-[76vh] max-w-full rounded-lg bg-black"
+              />
+            </div>
+          </section>
         </div>
       )}
     </div>

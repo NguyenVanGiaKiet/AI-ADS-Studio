@@ -18,10 +18,18 @@ export const BORDER_COLORS = [
 ] as const
 
 export const API_BASE = import.meta.env.VITE_API_BASE_URL
-  ?? (import.meta.env.DEV ? "http://localhost:8080" : "")
+  ?? (import.meta.env.DEV ? `http://${window.location.hostname}:8080` : "")
 
 export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
-  return fetch(`${API_BASE}${path}`, init)
+  return fetch(`${API_BASE}${path}`, {
+    ...init,
+    credentials: init?.credentials ?? "include",
+  }).then(response => {
+    if (response.status === 401 && !path.startsWith("/api/auth/")) {
+      window.dispatchEvent(new Event("ads-video:session-expired"))
+    }
+    return response
+  })
 }
 
 export interface OutputVideo {
@@ -33,6 +41,7 @@ export interface OutputVideo {
   duration: number
   size: number
   createdAt: string
+  expiresAt: string
 }
 
 export interface RemixTask {

@@ -1,13 +1,79 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"ai-ads-studio/backend/internal/auth"
+	"ai-ads-studio/backend/internal/billing"
+	"ai-ads-studio/backend/internal/handler"
+	"ai-ads-studio/backend/internal/service"
 )
+
+func TestNewAccountsReceiveSignupTokensInEveryEnvironment(t *testing.T) {
+	databasePath := filepath.Join(t.TempDir(), "accounts.sqlite")
+	accountStore, err := auth.NewStore(databasePath)
+	if err != nil {
+		t.Fatalf("create account store: %v", err)
+	}
+	defer accountStore.Close()
+	billingStore, err := billing.NewStore(databasePath)
+	if err != nil {
+		t.Fatalf("create billing store: %v", err)
+	}
+	defer billingStore.Close()
+
+	register := func(email string) auth.User {
+		request := httptest.NewRequest(http.MethodPost, "/api/auth/register", bytes.NewBufferString(
+			`{"displayName":"Dev","email":"`+email+`","password":"correct-horse-42"}`,
+		))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		accountStore.RegisterWithProvisioner(response, request, func(ctx context.Context, tx *sql.Tx, user auth.User) error {
+			return billing.GrantSignupFreeTokens(ctx, tx, user.ID)
+		})
+		if response.Code != http.StatusCreated {
+			t.Fatalf("registration status = %d, want %d: %s", response.Code, http.StatusCreated, response.Body.String())
+		}
+		var payload struct {
+			Data auth.User `json:"data"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("decode registration response: %v", err)
+		}
+		return payload.Data
+	}
+
+	testUser := register("dev-test@example.com")
+	otherUser := register("other@example.com")
+	for _, userID := range []string{testUser.ID, otherUser.ID} {
+		balance, err := billingStore.Summary(context.Background(), userID)
+		if err != nil {
+			t.Fatalf("read account balance: %v", err)
+		}
+		if balance.TokensAvailable != billing.SignupFreeTokens {
+			t.Fatalf("account %s has %d tokens, want %d", userID, balance.TokensAvailable, billing.SignupFreeTokens)
+		}
+	}
+}
+
+func TestDevelopmentRefillSettingsRejectNonDevelopmentEnvironment(t *testing.T) {
+	if _, _, err := developmentRefillSettings("production", "dev-test@example.com", "10"); err == nil {
+		t.Fatal("configured development token refill was accepted outside development")
+	}
+	if _, _, err := developmentRefillSettings("development", "dev-test@example.com", "invalid"); err == nil {
+		t.Fatal("invalid development token amount was accepted")
+	}
+}
 
 func TestResolveWebDirFindsFrontendDistFromBackendDirectory(t *testing.T) {
 	repositoryDir := t.TempDir()
@@ -86,6 +152,103 @@ func TestCORSMiddlewareRejectsUntrustedMutatingRequests(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("trusted POST status = %d, want %d", response.Code, http.StatusOK)
+	}
+}
+
+func TestRequiresAccountProtectsAPIAndMediaButAllowsPublicAuthEntryPoints(t *testing.T) {
+	tests := []struct {
+		method string
+		path   string
+		want   bool
+	}{
+		{http.MethodGet, "/api/health", false},
+		{http.MethodPost, "/api/auth/register", false},
+		{http.MethodPost, "/api/auth/login", false},
+		{http.MethodPost, "/api/billing/payos/webhook", false},
+		{http.MethodGet, "/api/billing/payos/webhook", true},
+		{http.MethodPut, "/api/auth/profile", true},
+		{http.MethodGet, "/api/auth/me", true},
+		{http.MethodPost, "/api/auth/logout", true},
+		{http.MethodGet, "/api/videos", true},
+		{http.MethodGet, "/storage/outputs/video.mp4", true},
+		{http.MethodOptions, "/api/videos", false},
+		{http.MethodGet, "/", false},
+	}
+	for _, test := range tests {
+		request := httptest.NewRequest(test.method, test.path, nil)
+		if got := requiresAccount(request); got != test.want {
+			t.Errorf("requiresAccount(%s %s) = %t, want %t", test.method, test.path, got, test.want)
+		}
+	}
+}
+
+func TestAccountMiddlewareRequiresLoginAndScopesMediaByAccount(t *testing.T) {
+	accountStore, err := auth.NewStore(":memory:")
+	if err != nil {
+		t.Fatalf("create account store: %v", err)
+	}
+	defer accountStore.Close()
+
+	registry, err := service.NewTenantRegistry(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatalf("create tenant registry: %v", err)
+	}
+	appHandler := handler.NewHandler(nil, nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /storage/outputs/{filename}", appHandler.ServeOutput)
+	protected := accountMiddleware(mux, accountStore, registry)
+
+	register := func(email string) *http.Cookie {
+		t.Helper()
+		body := `{"displayName":"Test User","email":"` + email + `","password":"correct-horse-42"}`
+		request := httptest.NewRequest(http.MethodPost, "/api/auth/register", strings.NewReader(body))
+		response := httptest.NewRecorder()
+		accountStore.Register(response, request)
+		if response.Code != http.StatusCreated {
+			t.Fatalf("register status = %d, want %d", response.Code, http.StatusCreated)
+		}
+		return response.Result().Cookies()[0]
+	}
+
+	firstCookie := register("first@example.com")
+	secondCookie := register("second@example.com")
+	if _, err := accountStore.Authenticate(httptest.NewRequest(http.MethodGet, "/", nil)); err == nil {
+		t.Fatal("request without cookie was authenticated")
+	}
+	accountRequest := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	accountRequest.AddCookie(firstCookie)
+	firstUser, err := accountStore.Authenticate(accountRequest)
+	if err != nil {
+		t.Fatalf("authenticate first account: %v", err)
+	}
+	firstTenant, err := registry.ForUser(firstUser.ID)
+	if err != nil {
+		t.Fatalf("create first account workspace: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(firstTenant.Remix.OutputDir, "private.mp4"), []byte("first account"), 0600); err != nil {
+		t.Fatalf("write private media: %v", err)
+	}
+
+	unauthenticated := httptest.NewRecorder()
+	protected.ServeHTTP(unauthenticated, httptest.NewRequest(http.MethodGet, "/storage/outputs/private.mp4", nil))
+	if unauthenticated.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated media status = %d, want %d", unauthenticated.Code, http.StatusUnauthorized)
+	}
+
+	firstResponse := httptest.NewRecorder()
+	firstRequest := httptest.NewRequest(http.MethodGet, "/storage/outputs/private.mp4", nil)
+	firstRequest.AddCookie(firstCookie)
+	protected.ServeHTTP(firstResponse, firstRequest)
+	if firstResponse.Code != http.StatusOK || firstResponse.Body.String() != "first account" {
+		t.Fatalf("owner media response = %d %q", firstResponse.Code, firstResponse.Body.String())
+	}
+
+	secondResponse := httptest.NewRecorder()
+	secondRequest := httptest.NewRequest(http.MethodGet, "/storage/outputs/private.mp4", nil)
+	secondRequest.AddCookie(secondCookie)
+	protected.ServeHTTP(secondResponse, secondRequest)
+	if secondResponse.Code != http.StatusNotFound {
+		t.Fatalf("other account media status = %d, want %d", secondResponse.Code, http.StatusNotFound)
 	}
 }
 

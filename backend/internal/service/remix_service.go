@@ -71,6 +71,9 @@ func (s *RemixService) loadOutputs() {
 		} else {
 			for _, output := range outputs {
 				if _, err := os.Stat(filepath.Join(s.OutputDir, output.Filename)); err == nil {
+					if output.ExpiresAt.IsZero() {
+						output.ExpiresAt = time.Now().Add(15 * 24 * time.Hour)
+					}
 					s.outputs[output.ID] = output
 					knownFiles[output.Filename] = true
 				}
@@ -111,6 +114,7 @@ func (s *RemixService) loadOutputs() {
 			Duration:  probeVideoDuration(filepath.Join(s.OutputDir, filename)),
 			Size:      info.Size(),
 			CreatedAt: info.ModTime(),
+			ExpiresAt: time.Now().Add(15 * 24 * time.Hour),
 		}
 		s.outputs[output.ID] = output
 	}
@@ -258,6 +262,14 @@ func (s *RemixService) GetUploads() []model.UploadedVideo {
 
 // CreateTask starts a new video remix job.
 func (s *RemixService) CreateTask(req model.RemixRequest) (*model.RemixTask, error) {
+	return s.createTask(req, nil)
+}
+
+func (s *RemixService) CreateTaskWithPreflight(req model.RemixRequest, preflight func(taskID string, outputCount int) error) (*model.RemixTask, error) {
+	return s.createTask(req, preflight)
+}
+
+func (s *RemixService) createTask(req model.RemixRequest, preflight func(taskID string, outputCount int) error) (*model.RemixTask, error) {
 	if req.OutputCount <= 0 {
 		req.OutputCount = 5
 	}
@@ -311,6 +323,12 @@ func (s *RemixService) CreateTask(req model.RemixRequest) (*model.RemixTask, err
 		OutputVideos: []model.OutputVideo{},
 		CreatedAt:    time.Now(),
 		UpdatedAt:    time.Now(),
+	}
+
+	if preflight != nil {
+		if err := preflight(taskID, req.OutputCount); err != nil {
+			return nil, err
+		}
 	}
 
 	s.mu.Lock()
@@ -535,6 +553,7 @@ func (s *RemixService) processRemixTask(taskID string) {
 			Size:      size,
 			Script:    script,
 			CreatedAt: time.Now(),
+			ExpiresAt: time.Now().Add(15 * 24 * time.Hour),
 		}
 
 		generatedVideos = append(generatedVideos, outVid)
@@ -614,6 +633,55 @@ func (s *RemixService) GetTask(taskID string) (*model.RemixTask, bool) {
 	taskCopy.Scripts = append([]string(nil), t.Scripts...)
 	taskCopy.OutputVideos = append([]model.OutputVideo(nil), t.OutputVideos...)
 	return &taskCopy, true
+}
+
+func (s *RemixService) GetTaskOutputs(taskID string) []model.OutputVideo {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var outputs []model.OutputVideo
+	for _, output := range s.outputs {
+		if output.TaskID == taskID {
+			outputs = append(outputs, output)
+		}
+	}
+	sort.Slice(outputs, func(i, j int) bool {
+		return outputs[i].CreatedAt.Before(outputs[j].CreatedAt)
+	})
+	return outputs
+}
+
+func (s *RemixService) DeleteOutput(outputID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	output, exists := s.outputs[outputID]
+	if !exists {
+		return nil
+	}
+	filename := filepath.Base(output.Filename)
+	if filename != output.Filename || filename == "." {
+		return fmt.Errorf("invalid output filename %q", output.Filename)
+	}
+	if err := os.Remove(filepath.Join(s.OutputDir, filename)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("delete expired video %q: %w", filename, err)
+	}
+	delete(s.outputs, outputID)
+	for _, task := range s.tasks {
+		if task.ID != output.TaskID {
+			continue
+		}
+		filtered := task.OutputVideos[:0]
+		for _, taskOutput := range task.OutputVideos {
+			if taskOutput.ID != outputID {
+				filtered = append(filtered, taskOutput)
+			}
+		}
+		task.OutputVideos = filtered
+	}
+	if err := s.persistOutputs(); err != nil {
+		return fmt.Errorf("persist video deletion: %w", err)
+	}
+	return nil
 }
 
 // GetTasks returns all tasks.
