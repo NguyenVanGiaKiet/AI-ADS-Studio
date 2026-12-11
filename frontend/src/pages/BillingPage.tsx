@@ -10,7 +10,6 @@ import {
   LoaderCircle,
   RefreshCw,
   X,
-  Wallet,
 } from "lucide-react"
 import { API_BASE, apiFetch, fetchApiData, formatDate, OutputVideo } from "./shared"
 import { QRCodeSVG } from "qrcode.react"
@@ -316,11 +315,7 @@ export default function BillingPage({
     <div className="billing-page space-y-6 pb-8">
       <section className="billing-hero flex flex-wrap items-center justify-between gap-5 rounded-2xl border border-red-100 bg-gradient-to-r from-white via-white to-red-50 p-6 shadow-sm">
         <div>
-          <p className="mb-1 inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#C92327]">
-            <Wallet size={15} aria-hidden="true" />
-            Tài khoản AdsVideo
-          </p>
-          <h1 className="font-['Be Vietnam Pro'] text-2xl font-black text-slate-800">Mua video & lưu trữ</h1>
+          <h1 className="tab-page-title font-['Be Vietnam Pro'] text-2xl font-black">Mua video</h1>
           <p className="mt-2 max-w-xl text-sm text-slate-500">
             Mỗi video xuất thành công sử dụng 1 token. Video được lưu trong {summary?.defaultStorageDays ?? 15} ngày.
           </p>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { Activity, RotateCw } from "lucide-react"
+import { RotateCw } from "lucide-react"
 
 import { apiFetch, fetchApiData, VoiceOption } from "./shared"
 
@@ -57,14 +57,8 @@ export default function SettingsPage() {
     <div className="space-y-8 text-white">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="mb-1 text-sm font-black uppercase tracking-widest text-[#7B2FFF]">
-            <span className="inline-flex items-center gap-2">
-              <Activity size={16} strokeWidth={1.8} aria-hidden="true" />
-              Tình trạng dịch vụ
-            </span>
-          </div>
-          <h1 className="font-['Be Vietnam Pro'] text-3xl font-black">
-            Thiết lập <span className="gradient-text">hệ thống</span>
+          <h1 className="tab-page-title font-['Be Vietnam Pro'] text-2xl font-black">
+            Hệ thống
           </h1>
           <p className="mt-2 text-sm text-white/50">
             Kiểm tra tình trạng dịch vụ và các giọng đọc hiện có.

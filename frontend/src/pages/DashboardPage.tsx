@@ -12,8 +12,10 @@ import {
 
 export default function DashboardPage({
   onNavigate,
+  displayName,
 }: {
   onNavigate: (tab: "create" | "videos" | "projects") => void
+  displayName: string
 }) {
   const [videos, setVideos] = useState<OutputVideo[]>([])
   const [tasks, setTasks] = useState<RemixTask[]>([])
@@ -56,6 +58,14 @@ export default function DashboardPage({
 
   return (
     <div className="space-y-6 text-white">
+      <section className="dashboard-welcome">
+        <h1 className="dashboard-greeting-title font-['Be Vietnam Pro'] text-2xl font-black">
+          Chào {displayName}
+        </h1>
+        <p className="dashboard-greeting-subtitle mt-1 text-sm">
+          Hôm nay, mình tạo video gì cho shop?
+        </p>
+      </section>
       <section
         className="dashboard-hero relative overflow-hidden rounded-3xl border border-l-4 border-[#C92327] bg-white p-6 md:p-7"
       >

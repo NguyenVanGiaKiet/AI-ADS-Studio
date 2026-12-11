@@ -1,4 +1,4 @@
-import { Film, MessageSquareText, Mic, Package, Play, Sparkles } from "lucide-react"
+import { Film, MessageSquareText, Mic, Package, Play } from "lucide-react"
 
 import { ACCENTS } from "./shared"
 
@@ -41,14 +41,8 @@ export default function TemplatesPage({
   return (
     <div className="space-y-8 text-white">
       <header>
-        <div className="mb-1 text-sm font-black uppercase tracking-widest text-[#FFE600]">
-          <span className="inline-flex items-center gap-2">
-            <Sparkles size={16} strokeWidth={1.8} aria-hidden="true" />
-            Hướng dẫn sử dụng
-          </span>
-        </div>
-        <h1 className="font-['Be Vietnam Pro'] text-3xl font-black md:text-4xl">
-          Tạo video với <span className="gradient-text">AdsVideo</span>
+        <h1 className="tab-page-title font-['Be Vietnam Pro'] text-2xl font-black">
+          Hướng dẫn
         </h1>
         <p className="mt-3 max-w-3xl text-sm leading-relaxed text-white/60">
           Đây là hướng dẫn theo đúng các chức năng đang có trong ứng dụng, không

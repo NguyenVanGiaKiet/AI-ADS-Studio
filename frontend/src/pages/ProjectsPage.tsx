@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Activity, ListTodo, Plus } from "lucide-react"
+import { ListTodo, Plus } from "lucide-react"
 
 import {
   ACCENTS,
@@ -44,14 +44,8 @@ export default function ProjectsPage({
     <div className="space-y-7 text-white">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="mb-1 text-sm font-black uppercase tracking-widest text-[#FF6B35]">
-            <span className="inline-flex items-center gap-2">
-              <Activity size={16} strokeWidth={1.8} aria-hidden="true" />
-              Tiến trình xử lý
-            </span>
-          </div>
-          <h1 className="font-['Be Vietnam Pro'] text-3xl font-black">
-            <span className="gradient-text">Lịch sử tác vụ</span>
+          <h1 className="tab-page-title font-['Be Vietnam Pro'] text-2xl font-black">
+            Lịch sử tác vụ
           </h1>
           <p className="mt-2 text-sm text-white/50">
             Theo dõi tiến độ các video đang được xử lý.

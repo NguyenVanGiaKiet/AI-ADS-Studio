@@ -280,7 +280,7 @@ export default function App() {
   const renderActivePage = () => {
     switch (activeTab) {
       case "dashboard":
-        return <DashboardPage onNavigate={setActiveTab} />
+        return <DashboardPage onNavigate={setActiveTab} displayName={user?.displayName ?? ""} />
       case "create":
         return null
       case "videos":
@@ -324,7 +324,7 @@ export default function App() {
       case "settings":
         return <SettingsPage />
       default:
-        return <DashboardPage onNavigate={setActiveTab} />
+        return <DashboardPage onNavigate={setActiveTab} displayName={user?.displayName ?? ""} />
     }
   }
 

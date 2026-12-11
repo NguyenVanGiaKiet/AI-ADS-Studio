@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { BarChart3, Clock3, Film, HardDrive, Settings } from "lucide-react"
+import { Clock3, Film, HardDrive, Settings } from "lucide-react"
 
 import {
   ACCENTS,
@@ -78,14 +78,8 @@ export default function AnalyticsPage() {
   return (
     <div className="space-y-8 text-white">
       <header>
-        <div className="mb-1 text-sm font-black uppercase tracking-widest text-[#FF6B35]">
-          <span className="inline-flex items-center gap-2">
-            <BarChart3 size={16} strokeWidth={1.8} aria-hidden="true" />
-            Thống kê cục bộ
-          </span>
-        </div>
-        <h1 className="font-['Be Vietnam Pro'] text-3xl font-black md:text-4xl">
-          Số liệu <span className="gradient-text">video đã tạo</span>
+        <h1 className="tab-page-title font-['Be Vietnam Pro'] text-2xl font-black">
+          Thống kê
         </h1>
         <p className="mt-2 text-sm text-white/50">
           Thống kê dựa trên video đã tạo và tiến trình xử lý; không phải lượt xem,

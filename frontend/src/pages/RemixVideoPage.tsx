@@ -955,15 +955,10 @@ export default function RemixVideoPage({
   return (
     <div className="create-video-page space-y-8 pb-8 text-white">
       <div>
-        <div className="mb-1 text-xs font-bold uppercase tracking-widest text-[#00F5D4]">
-          <span className="inline-flex items-center gap-2">
-            <Film size={16} strokeWidth={1.8} aria-hidden="true" />
-            Video Editor
-          </span>
-        </div>
-        <h1 className="font-['Be Vietnam Pro'] text-3xl font-black leading-tight">
-          Tạo <span className="gradient-text">video</span>
+        <h1 className="tab-page-title font-['Be Vietnam Pro'] text-2xl font-black leading-tight">
+          Tạo video
         </h1>
+        <p className="mt-1 text-sm text-white/60">Tạo bản nháp, xem và sửa nhanh trước khi xuất.</p>
       </div>
 
       <section className={panelClassName}>

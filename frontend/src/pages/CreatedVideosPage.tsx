@@ -153,15 +153,10 @@ export default function CreatedVideosPage({
     <div className="created-videos-page space-y-8 text-white pb-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="mb-1 text-xs font-bold uppercase tracking-widest text-[#FFE600]">
-            <span className="inline-flex items-center gap-2">
-              <Film size={16} strokeWidth={1.8} aria-hidden="true" />
-              Video Library
-            </span>
-          </div>
-          <h1 className="font-['Be Vietnam Pro'] text-3xl font-black leading-tight">
-            Video <span className="gradient-text">đã tạo</span>
+          <h1 className="tab-page-title font-['Be Vietnam Pro'] text-2xl font-black leading-tight">
+            Video đã tạo
           </h1>
+          <p className="mt-1 text-sm text-white/60">Quản lý và tải xuống video đã xuất.</p>
         </div>
         <div className="flex gap-2">
           {videos.length > 0 && (
