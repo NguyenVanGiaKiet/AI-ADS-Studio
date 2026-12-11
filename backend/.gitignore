@@ -4,6 +4,8 @@
 *.avi
 *.mkv
 *.exe
+*.mp3
+*.wav
 
 storage/outputs/videos.json
 storage/voice_profiles/
