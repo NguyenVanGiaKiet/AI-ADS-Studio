@@ -9,6 +9,8 @@
 
 storage/outputs/videos.json
 storage/voice_profiles/
+storage/users/
+storage/accounts.sqlite*
 models/*.onnx
 models/*.onnx.json
 models/custom-*.wav
