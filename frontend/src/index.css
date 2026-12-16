@@ -169,10 +169,7 @@ body {
 }
 
 :root[data-theme='light'] .tab-page-title {
-  display: inline-block;
-  border-radius: 0.4rem;
-  background: linear-gradient(115deg, #342220 0%, #2b1d1d 100%);
-  padding: 0.1em 0.4em;
+  color: #263238 !important;
 }
 
 :root[data-theme='light'] .video-duration-badge {
@@ -194,18 +191,8 @@ body {
   border-left-color: #c92327 !important;
 }
 
-:root[data-theme='light'] .dashboard-welcome {
-  border-radius: 1rem;
-  background: linear-gradient(115deg, #342220 0%, #2b1d1d 100%);
-  padding: 1rem 1.25rem;
-}
-
-.dashboard-greeting-title {
-  color: #ffffff !important;
-}
-
 .dashboard-greeting-subtitle {
-  color: #cbd5e1 !important;
+  color: #66717d;
 }
 
 :root[data-theme='light'] .dashboard-stats > div:nth-child(1) {

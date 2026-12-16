@@ -59,10 +59,10 @@ export default function DashboardPage({
   return (
     <div className="space-y-6 text-white">
       <section className="dashboard-welcome">
-        <h1 className="dashboard-greeting-title font-['Be Vietnam Pro'] text-2xl font-black">
+        <h1 className="tab-page-title font-['Be Vietnam Pro'] text-2xl font-black">
           Chào {displayName}
         </h1>
-        <p className="dashboard-greeting-subtitle mt-1 text-sm">
+        <p className="mt-1 text-sm text-white/60">
           Hôm nay, mình tạo video gì cho shop?
         </p>
       </section>
