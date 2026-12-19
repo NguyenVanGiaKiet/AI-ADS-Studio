@@ -71,13 +71,10 @@ function Sidebar({
           <img
             src="/ai-ads-studio-logo.png"
             alt="AdsVideo"
-            className="size-14 object-cover"
+            className="size-20 object-contain"
           />
           <div className="text-center">
-            <div className="font-['Be Vietnam Pro'] text-lg font-black leading-tight text-[#C92327]">
-              AdsVideo
-            </div>
-            <div className="mt-0.5 text-[10px] text-slate-500">
+            <div className="text-[10px] text-slate-500">
               Tạo video bán hàng bằng AI
             </div>
           </div>

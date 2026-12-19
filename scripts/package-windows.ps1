@@ -48,6 +48,75 @@ foreach ($model in $requiredModels) {
     }
 }
 
+$backendEnv = Join-Path $backendDir ".env"
+if (-not (Test-Path $backendEnv)) {
+    throw "The current backend/.env is required to package the configured API keys."
+}
+$envLines = Get-Content $backendEnv
+$groqKeyLine = $envLines | Where-Object { $_ -match '^\s*GROQ_API_KEY\s*=\s*(.+?)\s*$' } | Select-Object -First 1
+if (-not $groqKeyLine) {
+    throw "No GROQ_API_KEY is configured in backend/.env."
+}
+$groqKey = [regex]::Match($groqKeyLine, '^\s*GROQ_API_KEY\s*=\s*(.+?)\s*$').Groups[1].Value.Trim().Trim([char[]]@('"', "'"))
+if (-not $groqKey -or $groqKey -match '^(your_|replace-|changeme)') {
+    throw "GROQ_API_KEY in backend/.env is empty or still a placeholder."
+}
+if ($groqKey.Contains("`r") -or $groqKey.Contains("`n")) {
+    throw "GROQ_API_KEY must be a single-line value."
+}
+$groqModelLine = $envLines | Where-Object { $_ -match '^\s*GROQ_MODEL\s*=\s*(.+?)\s*$' } | Select-Object -First 1
+$groqModel = if ($groqModelLine) {
+    [regex]::Match($groqModelLine, '^\s*GROQ_MODEL\s*=\s*(.+?)\s*$').Groups[1].Value.Trim().Trim([char[]]@('"', "'"))
+} else {
+    "qwen/qwen3.8-27b"
+}
+if ($groqModel.Contains("`r") -or $groqModel.Contains("`n")) {
+    throw "GROQ_MODEL must be a single-line value."
+}
+
+$payosVariables = @(
+    "PAYOS_CLIENT_ID",
+    "PAYOS_API_KEY",
+    "PAYOS_CHECKSUM_KEY"
+)
+$payosSettings = @{}
+foreach ($settingName in $payosVariables) {
+    $settingPattern = '^\s*{0}\s*=\s*(.*?)\s*$' -f [regex]::Escape($settingName)
+    $settingLine = $envLines | Where-Object { $_ -match $settingPattern } | Select-Object -First 1
+    $settingValue = if ($settingLine) {
+        [regex]::Match($settingLine, $settingPattern).Groups[1].Value.Trim().Trim([char[]]@('"', "'"))
+    } else {
+        ""
+    }
+    $payosSettings[$settingName] = $settingValue
+}
+$missingPayosSettings = @($payosVariables | Where-Object { [string]::IsNullOrWhiteSpace($payosSettings[$_]) })
+if ($missingPayosSettings.Count -gt 0) {
+    throw "Configure PAYOS_CLIENT_ID, PAYOS_API_KEY, and PAYOS_CHECKSUM_KEY in backend/.env before building the release."
+}
+if ($payosSettings["PAYOS_CLIENT_ID"] -match '^(your_|replace-|changeme)' -or
+    $payosSettings["PAYOS_API_KEY"] -match '^(your_|replace-|changeme)' -or
+    $payosSettings["PAYOS_CHECKSUM_KEY"] -match '^(your_|replace-|changeme)') {
+    throw "One or more PayOS credentials in backend/.env still contain placeholder values."
+}
+$redirectVariables = @("PAYOS_RETURN_URL", "PAYOS_CANCEL_URL")
+foreach ($redirectVariable in $redirectVariables) {
+    $settingPattern = '^\s*{0}\s*=\s*(.*?)\s*$' -f [regex]::Escape($redirectVariable)
+    $settingLine = $envLines | Where-Object { $_ -match $settingPattern } | Select-Object -First 1
+    $settingValue = if ($settingLine) {
+        [regex]::Match($settingLine, $settingPattern).Groups[1].Value.Trim().Trim([char[]]@('"', "'"))
+    } else {
+        ""
+    }
+    if ($settingValue -eq "https://your-domain.example/billing") {
+        $settingValue = ""
+    }
+    if ($settingValue -and $settingValue -notmatch '^https?://[^/\s]+(?:[/?#].*)?$') {
+        throw "$redirectVariable must be an absolute HTTP or HTTPS URL when specified."
+    }
+    $payosSettings[$redirectVariable] = if ($settingValue) { $settingValue } else { "http://127.0.0.1:8080/" }
+}
+
 New-Item -ItemType Directory -Path $stageDir | Out-Null
 try {
     Push-Location $frontendDir
@@ -167,32 +236,16 @@ import site
         $env:PATH = $previousPath
     }
 
-    $backendEnv = Join-Path $backendDir ".env"
-    if (-not (Test-Path $backendEnv)) {
-        throw "The current backend/.env is required to package the configured Groq key."
+    $environmentLines = @(
+        "PORT=8080",
+        "LISTEN_ADDR=127.0.0.1:8080",
+        "GROQ_API_KEY=$groqKey",
+        "GROQ_MODEL=$groqModel"
+    )
+    foreach ($settingName in $payosVariables) {
+        $environmentLines += "$settingName=$($payosSettings[$settingName])"
     }
-    $envLines = Get-Content $backendEnv
-    $groqKeyLine = $envLines | Where-Object { $_ -match '^\s*GROQ_API_KEY\s*=\s*(.+?)\s*$' } | Select-Object -First 1
-    if (-not $groqKeyLine) {
-        throw "No GROQ_API_KEY is configured in backend/.env."
-    }
-    $groqKey = [regex]::Match($groqKeyLine, '^\s*GROQ_API_KEY\s*=\s*(.+?)\s*$').Groups[1].Value.Trim().Trim([char[]]@('"', "'"))
-    if (-not $groqKey -or $groqKey -match '^(your_|replace-|changeme)') {
-        throw "GROQ_API_KEY in backend/.env is empty or still a placeholder."
-    }
-    if ($groqKey.Contains("`r") -or $groqKey.Contains("`n")) {
-        throw "GROQ_API_KEY must be a single-line value."
-    }
-    Set-Content -Path (Join-Path $stageDir "groq-key.txt") -Value $groqKey -NoNewline -Encoding ascii
-    $groqModelLine = $envLines | Where-Object { $_ -match '^\s*GROQ_MODEL\s*=\s*(.+?)\s*$' } | Select-Object -First 1
-    $groqModel = if ($groqModelLine) {
-        [regex]::Match($groqModelLine, '^\s*GROQ_MODEL\s*=\s*(.+?)\s*$').Groups[1].Value.Trim().Trim([char[]]@('"', "'"))
-    } else {
-        "qwen/qwen3.8-27b"
-    }
-    if ($groqModel.Contains("`r") -or $groqModel.Contains("`n")) {
-        throw "GROQ_MODEL must be a single-line value."
-    }
+    Set-Content -Path (Join-Path $stageDir "app.env") -Value $environmentLines -Encoding ascii
 
     Copy-Item (Join-Path $PSScriptRoot "windows\Start.cmd") $stageDir
     Copy-Item (Join-Path $PSScriptRoot "windows\README.txt") $stageDir
@@ -205,11 +258,9 @@ import site
 
     New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
     $issPath = Join-Path $stageDir "AI-ADS-Studio.iss"
-    $escapedGroqModel = $groqModel.Replace('"', '""')
     $scriptContent = Get-Content $innoTemplate -Raw
     $scriptContent = $scriptContent.Replace("{{STAGE_DIR}}", $stageDir)
     $scriptContent = $scriptContent.Replace("{{OUTPUT_DIR}}", $releaseDir)
-    $scriptContent = $scriptContent.Replace("{{GROQ_MODEL}}", $escapedGroqModel)
     Set-Content -Path $issPath -Value $scriptContent -Encoding utf8
 
     $installerName = "AI-ADS-Studio-Setup-Windows-{0}" -f (Get-Date -Format "yyyyMMdd-HHmmss")

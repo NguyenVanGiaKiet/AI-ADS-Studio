@@ -26,6 +26,8 @@ type PaymentInstructions struct {
 	QRCode        string
 }
 
+const defaultPayOSRedirectURL = "http://127.0.0.1:8080/"
+
 func NewGatewayFromEnv() (*Gateway, error) {
 	clientID := strings.TrimSpace(os.Getenv("PAYOS_CLIENT_ID"))
 	apiKey := strings.TrimSpace(os.Getenv("PAYOS_API_KEY"))
@@ -35,8 +37,14 @@ func NewGatewayFromEnv() (*Gateway, error) {
 	if clientID == "" && apiKey == "" && checksumKey == "" && returnURL == "" && cancelURL == "" {
 		return nil, nil
 	}
-	if clientID == "" || apiKey == "" || checksumKey == "" || returnURL == "" || cancelURL == "" {
-		return nil, fmt.Errorf("PAYOS_CLIENT_ID, PAYOS_API_KEY, PAYOS_CHECKSUM_KEY, PAYOS_RETURN_URL, and PAYOS_CANCEL_URL must all be configured")
+	if clientID == "" || apiKey == "" || checksumKey == "" {
+		return nil, fmt.Errorf("PAYOS_CLIENT_ID, PAYOS_API_KEY, and PAYOS_CHECKSUM_KEY must all be configured")
+	}
+	if returnURL == "" || returnURL == "https://your-domain.example/billing" {
+		returnURL = defaultPayOSRedirectURL
+	}
+	if cancelURL == "" || cancelURL == "https://your-domain.example/billing" {
+		cancelURL = defaultPayOSRedirectURL
 	}
 	if !validRedirectURL(returnURL) || !validRedirectURL(cancelURL) {
 		return nil, fmt.Errorf("PayOS return and cancel URLs must be absolute http or https URLs")

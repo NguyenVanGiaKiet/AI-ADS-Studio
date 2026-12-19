@@ -1,7 +1,6 @@
 #pragma codepage 65001
 #define StageDir "{{STAGE_DIR}}"
 #define OutputDir "{{OUTPUT_DIR}}"
-#define GroqModel "{{GROQ_MODEL}}"
 
 [Setup]
 AppId={{D412D26A-AC3D-4D22-A06A-25B44B46E0A1}
@@ -35,7 +34,7 @@ Source: "{#StageDir}\AI-ADS-Studio.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\Start.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\ai-ads-studio.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageDir}\groq-key.txt"; Flags: dontcopy
+Source: "{#StageDir}\app.env"; DestDir: "{app}"; DestName: ".env"; Flags: ignoreversion
 Source: "{#StageDir}\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\models\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -69,26 +68,3 @@ Type: files; Name: "{app}\AI-ADS-Studio.exe"
 Type: files; Name: "{app}\Start.cmd"
 Type: files; Name: "{app}\README.txt"
 Type: files; Name: "{app}\ai-ads-studio.ico"
-
-[Code]
-procedure CurStepChanged(CurStep: TSetupStep);
-var
-  GroqKey: AnsiString;
-  EnvironmentText: String;
-begin
-  if CurStep = ssPostInstall then
-  begin
-    ExtractTemporaryFile('groq-key.txt');
-    if not LoadStringFromFile(ExpandConstant('{tmp}\groq-key.txt'), GroqKey) then
-      RaiseException('Không thể tải cấu hình tạo kịch bản đi kèm.');
-    DeleteFile(ExpandConstant('{tmp}\groq-key.txt'));
-
-    EnvironmentText :=
-      'PORT=8080' + #13#10 +
-      'LISTEN_ADDR=127.0.0.1:8080' + #13#10 +
-      'GROQ_API_KEY=' + GroqKey + #13#10 +
-      'GROQ_MODEL={#GroqModel}' + #13#10;
-    if not SaveStringToFile(ExpandConstant('{app}\.env'), EnvironmentText, False) then
-      RaiseException('Không thể lưu cấu hình phần mềm trên máy này.');
-  end;
-end;

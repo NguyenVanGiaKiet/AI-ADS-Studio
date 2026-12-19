@@ -67,9 +67,8 @@ export default function AuthPage({ initialError, onAuthenticated }: AuthPageProp
           <img
             src="/ai-ads-studio-logo.png"
             alt="AdsVideo"
-            className="mb-3 size-16 object-cover"
+            className="mb-3 size-24 object-contain"
           />
-          <h1 className="text-2xl font-extrabold text-[#C92327]">AdsVideo</h1>
           <p className="mt-2 text-sm text-slate-500">
             {isRegister ? "Tạo tài khoản và nhận 5 token miễn phí" : "Đăng nhập vào không gian làm việc"}
           </p>

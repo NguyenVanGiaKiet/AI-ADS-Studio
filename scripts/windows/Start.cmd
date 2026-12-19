@@ -53,7 +53,6 @@ if not exist "%PS_EXE%" set "PS_EXE=powershell"
   "$urlFile = Join-Path $PWD 'storage\server-url.txt';" ^
   "$existing = @();" ^
   "if (Test-Path $urlFile) { $existing += (Get-Content $urlFile -Raw).Trim() };" ^
-  "$existing += 'http://127.0.0.1:8080';" ^
   "foreach ($u in $existing) {" ^
   "  if (Test-Studio $u) { Start-Process $u; exit 0 }" ^
   "}" ^
@@ -68,7 +67,6 @@ if not exist "%PS_EXE%" set "PS_EXE=powershell"
   "for ($i = 0; $i -lt 40; $i++) {" ^
   "  $candidates = @();" ^
   "  if (Test-Path $urlFile) { $candidates += (Get-Content $urlFile -Raw).Trim() };" ^
-  "  $candidates += 'http://127.0.0.1:8080';" ^
   "  foreach ($u in ($candidates | Select-Object -Unique)) {" ^
   "    if (Test-Studio $u) { $readyUrl = $u; break }" ^
   "  }" ^

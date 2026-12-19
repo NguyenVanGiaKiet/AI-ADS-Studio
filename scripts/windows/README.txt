@@ -21,7 +21,9 @@ Troubleshooting
 
 Important
 ---------
-The installer contains the publisher's Groq API key so local installations can
-generate scripts without additional configuration. Anyone who receives the
-installer can extract and use that key. The publisher is responsible for any
-usage and charges from the shared key.
+The installer contains the publisher's Groq and PayOS credentials. Anyone who
+receives the installer can extract and use those credentials. Only distribute
+this build to trusted users; the publisher is responsible for resulting usage,
+charges, and payment activity. The local app cannot receive PayOS webhooks from
+the public internet, so payment status is refreshed by polling PayOS while the
+app is running.
